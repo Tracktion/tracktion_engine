@@ -13,6 +13,10 @@ jobs:
         build_config: [ Debug, Release ]
         name: [ linux, macOS, windows ]
         target: [ DemoRunner, TestRunner, Benchmarks, EngineInPluginDemo_common ]
+        exclude:
+          # The timings of a debug build don't mean anything
+          - build_config: Debug
+            target: Benchmarks
         include:
           - name: linux
             os: ubuntu-latest
