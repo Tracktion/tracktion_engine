@@ -419,6 +419,78 @@ TEST_CASE ("LaunchHandle: Quantised launching")
     }
 }
 
+TEST_CASE ("LaunchHandle: The last played range covers the whole play")
+{
+    // A performance recording takes this as the recorded clip's length, so a short
+    // one leaves a gap before the next clip on the track
+    SyncRange syncRange;
+    auto advanceHandle = [&syncRange] (LaunchHandle& h, BeatDuration duration)
+    {
+        auto newEnd = syncRange.end;
+        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
+        newEnd.beat = newEnd.beat + duration;
+        syncRange = SyncRange { syncRange.end, newEnd };
+
+        return h.advance (syncRange);
+    };
+
+    SUBCASE ("A stop part way through a block")
+    {
+        LaunchHandle h;
+        h.play (MonotonicBeat { 0.25_bp });
+
+        for (int i = 0; i < 4; ++i)
+            advanceHandle (h, 0.5_bd);  // to 2
+
+        h.stop (MonotonicBeat { 4.25_bp });
+
+        for (int i = 0; i < 6; ++i)
+            advanceHandle (h, 0.5_bd);  // to 5, stopping at 4.25
+
+        REQUIRE (h.getPlayingStatus() == LaunchHandle::PlayState::stopped);
+        auto last = h.getLastPlayedRange();
+        REQUIRE (last);
+        CHECK (last->getStart().inBeats() == doctest::Approx (0.25));
+        CHECK (last->getLength().inBeats() == doctest::Approx (4.0));
+    }
+
+    SUBCASE ("A relaunch part way through a block")
+    {
+        LaunchHandle h;
+        h.play (MonotonicBeat { 0.25_bp });
+
+        for (int i = 0; i < 4; ++i)
+            advanceHandle (h, 0.5_bd);  // to 2
+
+        h.play (MonotonicBeat { 4.25_bp });
+
+        for (int i = 0; i < 6; ++i)
+            advanceHandle (h, 0.5_bd);  // to 5, relaunching at 4.25
+
+        REQUIRE (h.getPlayingStatus() == LaunchHandle::PlayState::playing);
+        auto last = h.getLastPlayedRange();
+        REQUIRE (last);
+        CHECK (last->getLength().inBeats() == doctest::Approx (4.0));
+        REQUIRE (h.getPlayedMonotonicRange());
+        CHECK (h.getPlayedMonotonicRange()->v.getStart().inBeats() == doctest::Approx (4.25));
+    }
+
+    SUBCASE ("A stop on a block boundary")
+    {
+        LaunchHandle h;
+        h.play (MonotonicBeat { 0_bp });
+        advanceHandle (h, 0.5_bd);
+        h.stop (MonotonicBeat { 2_bp });
+
+        for (int i = 0; i < 5; ++i)
+            advanceHandle (h, 0.5_bd);
+
+        auto last = h.getLastPlayedRange();
+        REQUIRE (last);
+        CHECK (last->getLength().inBeats() == doctest::Approx (2.0));
+    }
+}
+
 TEST_CASE ("LaunchHandle: Legato launching")
 {
     LaunchHandle sourceHandle, destHandle;

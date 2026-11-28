@@ -169,7 +169,8 @@ private:
     std::atomic<double> nudgeBeats { 0.0 };
 
     static std::optional<BeatRange> getPlayedRange (const std::optional<CurrentState>&);
-    static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&);
+    static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&,
+                                                                   BeatDuration playedThisBlock = {});
 };
 
 } // namespace tracktion::inline engine

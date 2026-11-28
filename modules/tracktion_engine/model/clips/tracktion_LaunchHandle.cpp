@@ -115,10 +115,13 @@ std::optional<BeatRange> LaunchHandle::getPlayedRange (const std::optional<Curre
     return {};
 }
 
-std::optional<BeatRange> LaunchHandle::getMonotonicLengthPlayedRange (const std::optional<CurrentState>& c)
+std::optional<BeatRange> LaunchHandle::getMonotonicLengthPlayedRange (const std::optional<CurrentState>& c,
+                                                                     BeatDuration playedThisBlock)
 {
+    // The state's duration only goes up to the end of the last block, so a stop or
+    // relaunch part way through a block adds the part of the block played before it
     if (c)
-        return BeatRange (c->startBeat, c->duration);
+        return BeatRange (c->startBeat, c->duration + playedThisBlock);
 
     return {};
 }
@@ -355,7 +358,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
                             assert (! splitStatus.range2.isEmpty());
 
                             if (cs)
-                                previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
+                                previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs, firstSplitLength));
 
                             currentState.store (CurrentState
                                                 {
@@ -436,7 +439,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
                         assert(! splitStatus.range2.isEmpty());
 
                         if (cs)
-                            previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs));
+                            previouslyPlayedRange.store (getMonotonicLengthPlayedRange (cs, firstSplitLength));
 
                         currentState.store (std::nullopt);
                         currentPlayState.store (PlayState::stopped, std::memory_order_release);
