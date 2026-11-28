@@ -20,12 +20,6 @@ namespace EditPlaybackContextInternal
         return type;
     }
 
-    inline bool& getPooledMemoryFlag()
-    {
-        static bool usePool = false;
-        return usePool;
-    }
-
     inline bool& getNodeMemorySharingFlag()
     {
         static bool useSharing = false;
@@ -187,7 +181,6 @@ struct EditPlaybackContext::NodePlaybackContext
             };
 
         setNumThreads (numThreads);
-        player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
         player.enableNodeMemorySharing (EditPlaybackContextInternal::getNodeMemorySharingFlag());
     }
 
@@ -1286,11 +1279,6 @@ int EditPlaybackContext::getThreadPoolStrategy()
                                    EditPlaybackContextInternal::getThreadPoolStrategyType());
 
     return type;
-}
-
-void EditPlaybackContext::enablePooledMemory (bool enable)
-{
-    EditPlaybackContextInternal::getPooledMemoryFlag() = enable;
 }
 
 void EditPlaybackContext::enableNodeMemorySharing (bool enable)

@@ -99,8 +99,7 @@ std::vector<Node*> DynamicOffsetNode::getInternalNodes()
 void DynamicOffsetNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo& info)
 {
     auto info2 = info;
-    info2.allocateAudioBuffer = {};
-    info2.deallocateAudioBuffer = {};
+    info2.audioBufferToUse = {};
 
     for (auto& i : orderedNodes)
         i->initialise (info2);

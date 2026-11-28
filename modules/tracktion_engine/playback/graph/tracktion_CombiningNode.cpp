@@ -60,15 +60,10 @@ struct CombiningNode::TimedNode
     void prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo& info,
                         choc::buffer::ChannelArrayView<float> view)
     {
+        // Only one of these Nodes' outputs is needed at a time so they can all
+        // write to the same buffer
         auto info2 = info;
-        info2.allocateAudioBuffer = [view] (choc::buffer::Size size) -> tracktion::graph::NodeBuffer
-                                    {
-                                        jassert (size.numFrames == view.getNumFrames());
-                                        jassert (size.numChannels <= view.getNumChannels());
-
-                                        return { view.getFirstChannels (size.numChannels), {} };
-                                    };
-        info2.deallocateAudioBuffer = nullptr;
+        info2.audioBufferToUse = view;
 
         for (auto n : nodesToProcess)
             n->initialise (info2);

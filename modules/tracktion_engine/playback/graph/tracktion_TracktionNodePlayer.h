@@ -119,12 +119,6 @@ public:
         return nodePlayer.getSampleRate();
     }
 
-    /** @internal */
-    void enablePooledMemoryAllocations (bool enablePooledMemory)
-    {
-        nodePlayer.enablePooledMemoryAllocations (enablePooledMemory);
-    }
-
     /* @internal. */
     void enableNodeMemorySharing (bool enableNodeMemorySharing)
     {

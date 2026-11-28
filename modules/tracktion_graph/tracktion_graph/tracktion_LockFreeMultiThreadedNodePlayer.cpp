@@ -54,7 +54,6 @@ void LockFreeMultiThreadedNodePlayer::setNode (std::unique_ptr<Node> newNode, do
     // The prepare and set the new Node, passing in the old graph
     postNewGraph (prepareToPlay (std::move (newNode), lastGraphPosted,
                                  sampleRateToUse, blockSizeToUse,
-                                 useMemoryPool,
                                  disableLatencyComp));
 }
 
@@ -78,7 +77,6 @@ void LockFreeMultiThreadedNodePlayer::prepareToPlay (double sampleRateToUse, int
     // Don't pass in the old graph here as we're stealing the root from it
     postNewGraph (prepareToPlay (currentGraph != nullptr ? std::move (currentGraph->rootNode) : std::unique_ptr<Node>(), nullptr,
                                  sampleRateToUse, blockSizeToUse,
-                                 useMemoryPool,
                                  disableLatencyComp));
 }
 
@@ -117,12 +115,9 @@ int LockFreeMultiThreadedNodePlayer::process (const Node::ProcessContext& pc)
     // avoids writing to every Node here after another thread has processed it
     preparedNode->graph->blockCounter.fetch_add (1, std::memory_order_release);
 
-    // That leaves only the Nodes that prefetch or have pooled buffers to prepare
+    // That leaves only the Nodes that prefetch to prepare
     for (auto node : preparedNode->nodesToPrepare)
         node->prepareForNextBlock (referenceSampleRange);
-
-    // We need to retain the root so we can get the output from it
-    preparedNode->graph->rootNode->retain();
 
     if (numThreadsToUse.load (std::memory_order_acquire) == 0 || preparedNode->graph->orderedNodes.size() == 1)
     {
@@ -158,9 +153,6 @@ int LockFreeMultiThreadedNodePlayer::process (const Node::ProcessContext& pc)
         pc.buffers.midi.mergeFrom (output.midi);
     }
 
-    // We need to release the root to match the previous retain
-    preparedNode->graph->rootNode->release();
-
     return -1;
 }
 
@@ -175,19 +167,12 @@ void LockFreeMultiThreadedNodePlayer::clearNode()
 
     rootNode = nullptr;
     lastGraphPosted = nullptr;
-    lastAudioBufferPoolPosted = nullptr;
     preparedNodeObject.clear();
 
     createThreads();
 }
 
 //==============================================================================
-void LockFreeMultiThreadedNodePlayer::enablePooledMemoryAllocations (bool usePool)
-{
-    if (useMemoryPool.exchange (usePool) != usePool)
-        prepareToPlay (sampleRate, blockSize);
-}
-
 void LockFreeMultiThreadedNodePlayer::enableNodeMemorySharing (bool shouldBeEnabled)
 {
     if (std::exchange (nodeMemorySharingEnabled, shouldBeEnabled) != shouldBeEnabled)
@@ -204,7 +189,6 @@ void LockFreeMultiThreadedNodePlayer::setLatencyCompensationEnabled (bool should
 //==============================================================================
 std::unique_ptr<NodeGraph> LockFreeMultiThreadedNodePlayer::prepareToPlay (std::unique_ptr<Node> node, NodeGraph* oldGraph,
                                                                            double sampleRateToUse, int blockSizeToUse,
-                                                                           bool useCurrentAudioBufferPool,
                                                                            bool disableLatencyCompensation)
 {
     // These need to be set first as the threads use them for their real-time options
@@ -213,24 +197,8 @@ std::unique_ptr<NodeGraph> LockFreeMultiThreadedNodePlayer::prepareToPlay (std::
 
     createThreads();
 
-    if (! useCurrentAudioBufferPool)
-        return node_player_utils::prepareToPlay (std::move (node), oldGraph,
-                                                 sampleRateToUse, blockSizeToUse,
-                                                 nullptr, nullptr,
-                                                 nodeMemorySharingEnabled,
-                                                 disableLatencyCompensation);
-
     return node_player_utils::prepareToPlay (std::move (node), oldGraph,
                                              sampleRateToUse, blockSizeToUse,
-                                             [this] (auto s) -> NodeBuffer
-                                             {
-                                                auto data = lastAudioBufferPoolPosted->allocate (s);
-                                                return { data.getView().getFirstChannels (s.numChannels).getStart (s.numFrames), std::move (data) };
-                                             },
-                                             [this] (auto b)
-                                             {
-                                                lastAudioBufferPoolPosted->release (std::move (b.data));
-                                             },
                                              nodeMemorySharingEnabled,
                                              disableLatencyCompensation);
 }
@@ -276,19 +244,7 @@ void LockFreeMultiThreadedNodePlayer::postNewGraph (std::unique_ptr<NodeGraph> n
     newPreparedNode.nodesReadyToBeProcessed = std::make_unique<LockFreeFifo<Node*>> ((int) newPreparedNode.graph->orderedNodes.size());
     buildNodesOutputLists (newPreparedNode);
 
-    if (useMemoryPool)
-    {
-        const size_t poolCapacity = newPreparedNode.graph->orderedNodes.size();
-        newPreparedNode.audioBufferPool = std::make_unique<AudioBufferPool> (poolCapacity);
-
-        node_player_utils::reserveAudioBufferPool (newPreparedNode.graph->rootNode.get(),
-                                                   newPreparedNode.graph->orderedNodes,
-                                                   *newPreparedNode.audioBufferPool,
-                                                   numThreadsToUse, blockSize);
-    }
-
     lastGraphPosted = newPreparedNode.graph.get();
-    lastAudioBufferPoolPosted = newPreparedNode.audioBufferPool.get();
 
     if (auto retiredPreparedNode = preparedNodeObject.pushNonRealTime (std::move (newPreparedNode)))
     {
