@@ -491,6 +491,204 @@ TEST_CASE ("LaunchHandle: The last played range covers the whole play")
     }
 }
 
+TEST_CASE ("LaunchHandle: Events")
+{
+    using Type = LaunchHandle::Event::Type;
+
+    SyncRange syncRange;
+    auto advanceHandle = [&syncRange] (LaunchHandle& h, BeatDuration duration)
+    {
+        auto newEnd = syncRange.end;
+        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
+        newEnd.beat = newEnd.beat + duration;
+        syncRange = SyncRange { syncRange.end, newEnd };
+
+        return h.advance (syncRange);
+    };
+
+    auto read = [] (const LaunchHandle& h, std::uint64_t& next)
+    {
+        std::vector<LaunchHandle::Event> events;
+        CHECK (h.readEvents (next, [&] (auto& e) { events.push_back (e); }));
+        return events;
+    };
+
+    auto checkEvent = [] (const LaunchHandle::Event& e, Type type, double beat, double playStart)
+    {
+        CHECK (e.type == type);
+        CHECK (e.editBeat.inBeats() == doctest::Approx (beat));
+        CHECK (e.monotonicBeat.v.inBeats() == doctest::Approx (beat));
+        CHECK (e.playStart.v.inBeats() == doctest::Approx (playStart));
+    };
+
+    SUBCASE ("Quantised starts, relaunches and stops land on their exact beats")
+    {
+        LaunchHandle h;
+        std::uint64_t next = h.getNextEventSequence();
+
+        h.play (MonotonicBeat { 0.25_bp });
+        advanceHandle (h, 0.5_bd);
+
+        auto events = read (h, next);
+        REQUIRE (events.size() == 1);
+        checkEvent (events[0], Type::started, 0.25, 0.25);
+        CHECK (read (h, next).empty());
+
+        h.play (MonotonicBeat { 2.25_bp });
+
+        for (int i = 0; i < 4; ++i)
+            advanceHandle (h, 0.5_bd);
+
+        h.stop (MonotonicBeat { 3.75_bp });
+
+        for (int i = 0; i < 4; ++i)
+            advanceHandle (h, 0.5_bd);
+
+        events = read (h, next);
+        REQUIRE (events.size() == 3);
+        checkEvent (events[0], Type::stopped, 2.25, 0.25);
+        checkEvent (events[1], Type::started, 2.25, 2.25);
+        checkEvent (events[2], Type::stopped, 3.75, 2.25);
+    }
+
+    SUBCASE ("A launch seen after its position starts in phase with it")
+    {
+        LaunchHandle h;
+        advanceHandle (h, 1_bd);
+        std::uint64_t next = h.getNextEventSequence();
+        h.play (MonotonicBeat { 0.5_bp });
+        advanceHandle (h, 0.5_bd);
+
+        auto events = read (h, next);
+        REQUIRE (events.size() == 1);
+        checkEvent (events[0], Type::started, 1.0, 0.5);
+    }
+
+    SUBCASE ("A repeat is a stop and a start")
+    {
+        LaunchHandle h;
+        h.setLooping (1_bd);
+        h.play ({});
+        advanceHandle (h, 0.75_bd);     // starts at 0
+
+        std::uint64_t next = h.getNextEventSequence() - 1;
+
+        for (int i = 0; i < 2; ++i)
+            advanceHandle (h, 0.75_bd); // to 2.25, repeating at 1 and 2
+
+        auto events = read (h, next);
+        REQUIRE (events.size() == 5);
+        checkEvent (events[0], Type::started, 0.0, 0.0);
+        checkEvent (events[1], Type::stopped, 1.0, 0.0);
+        checkEvent (events[2], Type::started, 1.0, 1.0);
+        checkEvent (events[3], Type::stopped, 2.0, 1.0);
+        checkEvent (events[4], Type::started, 2.0, 2.0);
+    }
+
+    SUBCASE ("Readers are independent and are told when they've missed events")
+    {
+        LaunchHandle h;
+        std::uint64_t reader1 = 0, reader2 = 0;
+
+        for (int i = 0; i < 10; ++i)
+        {
+            h.play ({});
+            advanceHandle (h, 0.5_bd);
+            h.stop ({});
+            advanceHandle (h, 0.5_bd);
+        }
+
+        CHECK (read (h, reader1).size() == 20);
+        CHECK (reader1 == 20);
+
+        for (int i = 0; i < 20; ++i)
+        {
+            h.play ({});
+            advanceHandle (h, 0.5_bd);
+            h.stop ({});
+            advanceHandle (h, 0.5_bd);
+        }
+
+        // reader1 is 40 behind, which is more than the history holds
+        std::vector<LaunchHandle::Event> events;
+        CHECK (! h.readEvents (reader1, [&] (auto& e) { events.push_back (e); }));
+        CHECK (events.size() == LaunchHandle::maxNumEvents);
+        CHECK (reader1 == 60);
+        REQUIRE (! events.empty());
+        checkEvent (events.back(), Type::stopped, 29.5, 29.0);
+
+        // reader2 never read, so it gets the latest events too
+        events.clear();
+        CHECK (! h.readEvents (reader2, [&] (auto& e) { events.push_back (e); }));
+        CHECK (events.size() == LaunchHandle::maxNumEvents);
+        CHECK (reader2 == 60);
+    }
+
+    SUBCASE ("Reading on another thread whilst the audio thread writes")
+    {
+        // Repeating every 0.5 beats in 0.3 beat blocks, so most blocks write two events
+        LaunchHandle h;
+        h.setLooping (0.5_bd);
+        h.play ({});
+        advanceHandle (h, 0.3_bd);
+
+        std::uint64_t next = h.getNextEventSequence();
+        std::atomic<bool> finished { false };
+        std::thread audioThread ([&]
+                                 {
+                                     for (int i = 0; i < 100'000; ++i)
+                                         advanceHandle (h, 0.3_bd);
+
+                                     finished = true;
+                                 });
+
+        std::optional<LaunchHandle::Event> last;
+        int numRead = 0, numMissedReads = 0, numBadEvents = 0;
+
+        auto readAll = [&]
+        {
+            std::vector<LaunchHandle::Event> events;
+
+            // Missed events come before the ones read, so there's nothing to follow on from
+            if (! h.readEvents (next, [&] (auto& e) { events.push_back (e); }))
+            {
+                ++numMissedReads;
+                last.reset();
+            }
+
+            for (auto& e : events)
+            {
+                // Whole events, in order: stops and starts alternate,
+                // and each start is the beat its stop was on
+                if (last)
+                {
+                    if (e.type == last->type || e.monotonicBeat.v < last->monotonicBeat.v)
+                        ++numBadEvents;
+                    else if (e.type == Type::started && e.monotonicBeat.v != last->monotonicBeat.v)
+                        ++numBadEvents;
+                }
+
+                if (e.editBeat.inBeats() != e.monotonicBeat.v.inBeats())
+                    ++numBadEvents;
+
+                last = e;
+                ++numRead;
+            }
+        };
+
+        while (! finished)
+            readAll();
+
+        audioThread.join();
+        readAll();
+
+        CHECK (numBadEvents == 0);
+        CHECK (numRead > 0);
+        CHECK (next == h.getNextEventSequence());
+        MESSAGE ("Read " << numRead << " events, missing some on " << numMissedReads << " reads");
+    }
+}
+
 TEST_CASE ("LaunchHandle: Legato launching")
 {
     LaunchHandle sourceHandle, destHandle;
