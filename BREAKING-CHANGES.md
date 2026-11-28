@@ -3,6 +3,20 @@
 ___
 
 ### Change
+Pooled allocation of Node buffers has been removed. `Node::retain` and `Node::release`, `NodeBuffer`, `PlaybackInitialisationInfo::allocateAudioBuffer` and `deallocateAudioBuffer`, `node_player_utils::reserveAudioBufferPool`, `LockFreeMultiThreadedNodePlayer::enablePooledMemoryAllocations`, `TracktionNodePlayer::enablePooledMemoryAllocations` and `EditPlaybackContext::enablePooledMemory` no longer exist, and `node_player_utils::prepareToPlay` no longer takes the two allocation functions.
+
+#### Possible Issues
+Code calling any of these won't compile. A Node that was initialised with an `allocateAudioBuffer` function to make it write to memory it doesn't own needs changing.
+
+#### Workaround
+Delete calls to the `enablePooledMemory...` functions; pooling was off unless you turned it on. To make a Node write its output to memory it doesn't own, set `PlaybackInitialisationInfo::audioBufferToUse` to a view of that memory before initialising it, as `CombiningNode` does.
+
+#### Rationale
+The pool was a 2021 experiment that was never enabled by default or covered by tests, and its reference counting ran on every Node whether it was used or not. `audioBufferToUse` is read once when a Node is initialised, rather than calling a function for every Node in every block, and leaves whoever initialises the Nodes free to decide which ones can use the same memory.
+
+___
+
+### Change
 Arrangement MIDI clips that play a pre-looped sequence (`MidiClip::canUseProxy()`, the default) and arrangement step clips now play it in beats rather than seconds.
 
 #### Possible Issues

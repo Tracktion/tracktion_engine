@@ -25,8 +25,6 @@ namespace benchmark_utilities
 
     enum class LockFree                 { no, yes };
 
-    enum class PoolMemoryAllocations    { no, yes };
-
     enum class ShareNodeMemory          { no, yes };
 
     /** Whether to process blocks back to back as fast as possible or at the
@@ -43,7 +41,6 @@ namespace benchmark_utilities
         MultiThreaded isMultiThreaded;
         LockFree isLockFree;
         tracktion::graph::ThreadPoolStrategy poolType;
-        PoolMemoryAllocations poolMemoryAllocations = PoolMemoryAllocations::no;
         ShareNodeMemory shareNodeMemory = ShareNodeMemory::no;
         RealTime isRealTime = RealTime::no;
         int numWarmUpBlocks = 32;           /**< Blocks to process before collecting the block timings. */
@@ -73,9 +70,6 @@ namespace benchmark_utilities
 
         if (opts.isMultiThreaded == MultiThreaded::yes && opts.isLockFree == LockFree::yes)
             s << ", lock-free";
-
-        if (opts.poolMemoryAllocations == PoolMemoryAllocations::yes)
-            s << ", pooled-memory";
 
         if (opts.shareNodeMemory == ShareNodeMemory::yes)
             s << ", share-node-memory";
@@ -191,7 +185,7 @@ namespace benchmark_utilities
         //===
         if (opts.isLockFree == LockFree::yes)
         {
-            // N.B. Don't set the Node until after the pooled and shared options or they won't get picked up
+            // N.B. Don't set the Node until after the shared option or it won't get picked up
             tracktion::graph::test_utilities::TestProcess<TracktionNodePlayer> testContext (std::make_unique<TracktionNodePlayer> (std::unique_ptr<Node>(),
                                                                                                                                    processState, opts.testSetup.sampleRate, opts.testSetup.blockSize,
                                                                                                                                    tracktion::graph::getPoolCreatorFunction (opts.poolType),
@@ -203,9 +197,6 @@ namespace benchmark_utilities
 
             if (usesRealTimeWorkgroup (opts))
                 testContext.setRealTimeWorkgroup (opts.realTimeWorkgroup);
-
-            if (opts.poolMemoryAllocations == PoolMemoryAllocations::yes)
-                testContext.getNodePlayer().enablePooledMemoryAllocations (true);
 
             if (opts.shareNodeMemory == ShareNodeMemory::yes)
                 testContext.getNodePlayer().enableNodeMemorySharing (true);
@@ -311,9 +302,6 @@ namespace benchmark_utilities
 
             if (usesRealTimeWorkgroup (opts))
                 testContext.setRealTimeWorkgroup (opts.realTimeWorkgroup);
-
-            if (opts.poolMemoryAllocations == PoolMemoryAllocations::yes)
-                testContext.getNodePlayer().enablePooledMemoryAllocations (true);
 
             if (opts.shareNodeMemory == ShareNodeMemory::yes)
                 testContext.getNodePlayer().enableNodeMemorySharing (true);

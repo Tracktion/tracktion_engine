@@ -80,7 +80,6 @@ private:
         std::vector<Node*> leafNodes; /**< The Nodes with no inputs, which can be processed straight away. */
         std::vector<Node*> nodesToPrepare; /**< The Nodes which need prepareForNextBlock calling each block. */
         std::unique_ptr<LockFreeFifo<Node*>> nodesReadyToBeProcessed;
-        std::unique_ptr<AudioBufferPool> audioBufferPool;
     };
 
 public:
@@ -294,12 +293,6 @@ public:
     }
 
     //==============================================================================
-    /** Enables or disables the use on an AudioBufferPool to reduce memory consumption.
-        Don't rely on this, it is a temporary method used for benchmarking and will go
-        away in the future.
-    */
-    void enablePooledMemoryAllocations (bool);
-
     /* @internal. */
     void enableNodeMemorySharing (bool shouldBeEnabled);
 
@@ -311,7 +304,7 @@ private:
     std::atomic<size_t> numThreadsToUse { std::max ((size_t) 0, (size_t) std::thread::hardware_concurrency() - 1) };
     juce::Range<int64_t> referenceSampleRange;
     choc::buffer::FrameCount numSamplesToProcess = 0;
-    std::atomic<bool> threadsShouldExit { false }, useMemoryPool { false }, disableLatencyComp { false };
+    std::atomic<bool> threadsShouldExit { false }, disableLatencyComp { false };
 
     RealTimeSpinLock processMutex;
     std::unique_ptr<ThreadPool> threadPool;
@@ -320,7 +313,6 @@ private:
     LockFreeObject<PreparedNode> preparedNodeObject;
     Node* rootNode = nullptr;
     NodeGraph* lastGraphPosted = nullptr;
-    AudioBufferPool* lastAudioBufferPoolPosted = nullptr;
 
     std::atomic<size_t> numNodesQueued { 0 };
 
@@ -333,7 +325,6 @@ private:
     /** Prepares a specific Node to be played and returns all the Nodes. */
     std::unique_ptr<NodeGraph> prepareToPlay (std::unique_ptr<Node>, NodeGraph* oldGraph,
                                               double sampleRateToUse, int blockSizeToUse,
-                                              bool useCurrentAudioBufferPool,
                                               bool disableLatencyCompensation);
 
     //==============================================================================

@@ -67,6 +67,8 @@
             - This would probably require all nodes that need the output buffer to call "retain" on the node before the
               processing stage and then "release" once they're done with it. When the count drops to 0 the buffers can
               be released back to the pool
+            - N.B. This was implemented in 2021 but never enabled by default and has since been removed. Whatever
+              decides where a Node's output goes can do so with PlaybackInitialisationInfo::audioBufferToUse
 */
 
 
@@ -83,16 +85,6 @@ std::unique_ptr<Node> makeNode (Args&&... args)
     return std::unique_ptr<tracktion::graph::Node> (std::move (std::make_unique<NodeType> (std::forward<Args> (args)...)));
 }
 
-
-//==============================================================================
-/**
-    Holds a view over some data and optionally some storage for that data.
-*/
-struct NodeBuffer
-{
-    choc::buffer::ChannelArrayView<float> view;
-    choc::buffer::ChannelArrayBuffer<float> data;
-};
 
 //==============================================================================
 /**
@@ -148,8 +140,19 @@ struct PlaybackInitialisationInfo
     int blockSize;
     NodeGraph& nodeGraph;
     NodeGraph* nodeGraphToReplace = nullptr;
-    std::function<NodeBuffer (choc::buffer::Size)> allocateAudioBuffer = nullptr;
-    std::function<void (NodeBuffer&&)> deallocateAudioBuffer = nullptr;
+
+    /** If this is set, the Node writes its output to the first channels of
+        this view and doesn't allocate a buffer of its own. It must have at
+        least as many channels as the Node and blockSize frames, and has to
+        stay valid until the Node is initialised again or deleted.
+
+        This is read once, when the Node is initialised, so whoever initialises
+        a Node decides where its output goes: several Nodes can be given the
+        same memory if only one of their outputs is ever needed at a time, e.g.
+        CombiningNode does this for the Nodes of each of its inputs.
+    */
+    std::optional<choc::buffer::ChannelArrayView<float>> audioBufferToUse = std::nullopt;
+
     bool enableNodeMemorySharing = false; //** @internal */
 };
 
@@ -258,9 +261,9 @@ public:
 
     /** @internal
         Returns true if prepareForNextBlock still has to be called every block
-        for a Node with a shared block counter. That's the case if its buffers
-        are pooled or it hasn't opted out of prefetchBlock, which is known once
-        the Node has been initialised.
+        for a Node with a shared block counter. That's the case if it hasn't
+        opted out of prefetchBlock, which is known once the Node has been
+        initialised.
         @see PrefetchBlock
     */
     bool needsPreparingForEachBlock() const;
@@ -359,19 +362,6 @@ public:
     };
 
     //==============================================================================
-    /** Retains the buffers so they won't be deallocated after the Node has processed.
-        You shouldn't normally need to call this unles your Node player has special
-        requirements.
-    */
-    void retain();
-
-    /** Releases the buffers allowing internal storage to be deallocated.
-        You shouldn't normally need to call this unles your Node player has special
-        requirements.
-    */
-    void release();
-
-    //==============================================================================
     /** @internal */
     void* internal = nullptr;
     int numOutputNodes = -1;
@@ -417,12 +407,18 @@ protected:
     /** This can be called during prepareToPlay to set a BufferView to use which can improve efficiency.
         Be careful with this. It's intended to use an input buffer as the internal buffer for this Node
         but that can only be done if the input Node only has a single output (or this Node doesn't write to it).
+        @param sourceNode   The Node the view belongs to, if it belongs to one. This isn't
+                            used at the moment as Nodes own their buffers for as long as the
+                            graph is in use.
     */
     void setBufferViewToUse (Node* sourceNode, const choc::buffer::ChannelArrayView<float>&);
 
     /** This can be called during your process function to set a view to the output.
         This is useful to avoid having to allocate an internal buffer and always fill it if you're
         just passing on data.
+        @param sourceNode   The Node the view belongs to, if it belongs to one. This isn't
+                            used at the moment as Nodes own their buffers for as long as the
+                            graph is in use.
     */
     void setAudioOutput (Node* sourceNode, const choc::buffer::ChannelArrayView<float>&);
 
@@ -433,19 +429,13 @@ private:
     choc::buffer::ChannelArrayView<float> audioView, allocatedView;
     std::optional<choc::buffer::ChannelArrayView<float>> referencedViewToUse;
     tracktion_engine::MidiMessageArray midiBuffer;
-    std::atomic<int> numSamplesProcessed { 0 }, retainCount { 0 };
-    bool usesRetainCount = false;
+    std::atomic<int> numSamplesProcessed { 0 };
     const std::atomic<uint64_t>* sharedBlockCounter = nullptr;
     std::atomic<uint64_t> blockLastProcessed { 0 };
     NodeOptimisations nodeOptimisations;
 
-
-    std::vector<Node*> directInputNodes;
-    std::atomic<Node*> nodeToRelease { nullptr };
-    std::function<NodeBuffer (choc::buffer::Size)> allocateAudioBuffer = nullptr;
-    std::function<void (NodeBuffer&&)> deallocateAudioBuffer = nullptr;
-
    #if JUCE_DEBUG
+    std::vector<Node*> directInputNodes;
     std::atomic<bool> isBeingProcessed { false };
    #endif
 };
@@ -528,41 +518,30 @@ inline void Node::initialise (const PlaybackInitialisationInfo& info)
     audioBufferSize = choc::buffer::Size::create ((choc::buffer::ChannelCount) props.numberOfChannels,
                                                   (choc::buffer::FrameCount) info.blockSize);
 
-    if (info.allocateAudioBuffer)
+    allocatedView = {};
+
+    if (info.audioBufferToUse)
     {
-        allocateAudioBuffer = info.allocateAudioBuffer;
-        deallocateAudioBuffer = info.deallocateAudioBuffer;
+        jassert (info.audioBufferToUse->getNumFrames() == audioBufferSize.numFrames);
+        jassert (info.audioBufferToUse->getNumChannels() >= audioBufferSize.numChannels);
+        allocatedView = info.audioBufferToUse->getFirstChannels (audioBufferSize.numChannels);
+        audioBuffer = {};
     }
     else if (nodeOptimisations.allocate == AllocateAudioBuffer::yes)
     {
         audioBuffer.resize (audioBufferSize);
     }
 
-    // Retaining Nodes only keeps their buffers alive until the Nodes using them
-    // have been processed. Buffers are only ever given back if they came from a
-    // pool so without one there's no need to count, which saves several atomic
-    // operations on each Node and its inputs every block
-    usesRetainCount = static_cast<bool> (deallocateAudioBuffer);
-
     // The player will set this again if it uses one
     sharedBlockCounter = nullptr;
 
+   #if JUCE_DEBUG
     directInputNodes = getDirectInputNodes();
+   #endif
 }
 
 inline void Node::prepareForNextBlock (juce::Range<int64_t> referenceSampleRange)
 {
-    // Only do this once as prepare may be called multiple times
-    if (usesRetainCount && retainCount == 0)
-    {
-        nodeToRelease.store (nullptr, std::memory_order_relaxed); // Reset in case the output node behaviour changes
-
-        retain();
-
-        for (auto& n : directInputNodes)
-            n->retain();
-    }
-
     hasBeenProcessed.store (false, std::memory_order_release);
 
     if (nodeOptimisations.prefetch == PrefetchBlock::yes)
@@ -581,15 +560,6 @@ inline void Node::process (choc::buffer::FrameCount numSamples, juce::Range<int6
 
     preProcess (numSamples, referenceSampleRange);
 
-    // First, allocate buffers if possible
-    if (allocateAudioBuffer)
-    {
-        auto nodeBuffer = allocateAudioBuffer (audioBufferSize);
-        audioBuffer = std::move (nodeBuffer.data);
-        allocatedView = std::move (nodeBuffer.view);
-        assert (audioBufferSize == allocatedView.getSize());
-    }
-
     if (nodeOptimisations.clear == ClearBuffers::yes)
     {
         audioBuffer.clear();
@@ -605,7 +575,7 @@ inline void Node::process (choc::buffer::FrameCount numSamples, juce::Range<int6
 
     if (allocatedView.getSize() == audioBufferSize)
     {
-        // Use a pre-allocated view if one has been initialised
+        // Use the view the Node was given when it was initialised
         audioView = allocatedView;
     }
     else
@@ -625,14 +595,6 @@ inline void Node::process (choc::buffer::FrameCount numSamples, juce::Range<int6
 
     jassert (numChannelsBeforeProcessing == audioBuffer.getNumChannels());
     jassert (numSamplesBeforeProcessing == audioBuffer.getNumFrames());
-
-    if (usesRetainCount)
-    {
-        release();
-
-        for (auto& n : directInputNodes)
-            n->release();
-    }
 
     // If you've set a new view with setAudioOutput, they must be the same size!
     jassert (destAudioView.getSize() == audioView.getSize());
@@ -663,17 +625,12 @@ inline void Node::setSharedBlockCounter (const std::atomic<uint64_t>* counter)
 
 inline bool Node::needsPreparingForEachBlock() const
 {
-    return usesRetainCount || nodeOptimisations.prefetch == PrefetchBlock::yes;
+    return nodeOptimisations.prefetch == PrefetchBlock::yes;
 }
 
 inline Node::AudioAndMidiBuffer Node::getProcessedOutput()
 {
     jassert (hasProcessed());
-
-   #if JUCE_DEBUG
-    if ([[ maybe_unused ]] auto node = nodeToRelease.load (std::memory_order_acquire))
-        jassert (node->hasProcessed());
-   #endif
 
     return { audioView.getStart ((choc::buffer::FrameCount) numSamplesProcessed.load (std::memory_order_acquire)),
              midiBuffer };
@@ -695,50 +652,14 @@ inline bool Node::canShareOutputBuffer() const
     return nodeOptimisations.share == ShareOutputBuffer::yes;
 }
 
-inline void Node::setBufferViewToUse (Node* sourceNode, const choc::buffer::ChannelArrayView<float>& view)
+inline void Node::setBufferViewToUse (Node*, const choc::buffer::ChannelArrayView<float>& view)
 {
-    if (sourceNode && usesRetainCount)
-    {
-        sourceNode->retain();
-        nodeToRelease.store (sourceNode, std::memory_order_relaxed);
-    }
-
     referencedViewToUse = view;
 }
 
-inline void Node::setAudioOutput (Node* sourceNode, const choc::buffer::ChannelArrayView<float>& newAudioView)
+inline void Node::setAudioOutput (Node*, const choc::buffer::ChannelArrayView<float>& newAudioView)
 {
-    if ([[ maybe_unused ]] auto node = nodeToRelease.load (std::memory_order_relaxed))
-    {
-        assert (sourceNode == node);
-    }
-    else if (sourceNode && usesRetainCount)
-    {
-        sourceNode->retain();
-        nodeToRelease.store (sourceNode, std::memory_order_relaxed);
-    }
-
     audioView = newAudioView;
-}
-
-inline void Node::retain()
-{
-    assert (retainCount.load() >= 0);
-    retainCount.fetch_add (1, std::memory_order_relaxed);
-}
-
-inline void Node::release()
-{
-    assert (retainCount.load() > 0);
-
-    if (retainCount.fetch_sub (1, std::memory_order_acq_rel) == 1)
-    {
-        if (auto node = nodeToRelease.load (std::memory_order_relaxed))
-            node->release();
-
-        if (deallocateAudioBuffer)
-            deallocateAudioBuffer ({ std::move (allocatedView), std::move (audioBuffer) });
-    }
 }
 
 //==============================================================================

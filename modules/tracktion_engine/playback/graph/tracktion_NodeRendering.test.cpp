@@ -111,7 +111,6 @@ TEST_CASE ("Node Benchmarks")
     opts.poolType = ThreadPoolStrategy::lightweightSemaphore;
     opts.isMultiThreaded = MultiThreaded::no;
     opts.isLockFree = LockFree::yes;
-    opts.poolMemoryAllocations = PoolMemoryAllocations::no;
 
     bool singleFile = true;
 
