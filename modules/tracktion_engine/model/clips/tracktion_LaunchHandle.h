@@ -45,6 +45,9 @@ public:
     /** Creates a copy of another LaunchHandle. */
     LaunchHandle (const LaunchHandle&);
 
+    /** Destructor. */
+    ~LaunchHandle();
+
     /** Returns the current playback state. */
     PlayState getPlayingStatus() const;
 
@@ -147,22 +150,30 @@ public:
     };
 
     /** The number of events kept for readEvents(). */
-    static constexpr std::uint64_t maxNumEvents = 32;
+    static constexpr std::uint64_t maxNumEvents = 8;
 
     /** Returns the sequence number the next event will have. Pass it to
         readEvents() to read only the events that happen from now on.
+        Like readEvents(), this starts keeping events if nothing has asked yet.
     */
-    std::uint64_t getNextEventSequence() const;
+    std::uint64_t getNextEventSequence();
 
     /** Calls a function with each event from a sequence number on, oldest first,
         and moves the sequence number on past them, ready for the next call.
         This never blocks the audio thread and keeps no record of its callers, so
-        any number of them can read, each with its own sequence number.
+        any number of them can read, each with its own sequence number, on any
+        thread except the audio thread.
+
+        Events are only kept once something has called this or getNextEventSequence(),
+        so handles that nothing reads cost nothing. If it was already playing then,
+        the first block after that adds a start event for the play it's in the middle
+        of, with that play's start beats, so the first read doesn't miss it.
+
         @returns false if events were missed because more than maxNumEvents happened
                  since the last read. The missed events are always before the first
                  one this call reads. The current state getters say where it is now.
     */
-    bool readEvents (std::uint64_t& nextSequence, const std::function<void (const Event&)>&) const;
+    bool readEvents (std::uint64_t& nextSequence, const std::function<void (const Event&)>&);
 
 private:
     //==============================================================================
@@ -217,10 +228,19 @@ private:
     };
 
     static_assert (std::is_trivially_copyable_v<EventSlot>);
-    std::array<crill::seqlock_object<EventSlot>, (size_t) maxNumEvents> eventHistory;
-    std::atomic<std::uint64_t> numEventsWritten { 0 };
 
-    void pushEvent (Event);
+    struct EventHistory
+    {
+        std::array<crill::seqlock_object<EventSlot>, (size_t) maxNumEvents> slots;
+        std::atomic<std::uint64_t> numEventsWritten { 0 };
+        bool hasStartedPlay = false;    // audio-only
+    };
+
+    // Created by the first reader and kept until the handle is deleted
+    std::atomic<EventHistory*> eventHistory { nullptr };
+
+    EventHistory& getOrCreateEventHistory();
+    static void pushEvent (EventHistory*, Event);
 
     static std::optional<BeatRange> getPlayedRange (const std::optional<CurrentState>&);
     static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&,

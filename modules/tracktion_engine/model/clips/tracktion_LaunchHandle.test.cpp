@@ -506,7 +506,7 @@ TEST_CASE ("LaunchHandle: Events")
         return h.advance (syncRange);
     };
 
-    auto read = [] (const LaunchHandle& h, std::uint64_t& next)
+    auto read = [] (LaunchHandle& h, std::uint64_t& next)
     {
         std::vector<LaunchHandle::Event> events;
         CHECK (h.readEvents (next, [&] (auto& e) { events.push_back (e); }));
@@ -569,12 +569,14 @@ TEST_CASE ("LaunchHandle: Events")
         LaunchHandle h;
         h.setLooping (1_bd);
         h.play ({});
-        advanceHandle (h, 0.75_bd);     // starts at 0
+        advanceHandle (h, 0.75_bd);     // starts at 0, before anything reads
 
-        std::uint64_t next = h.getNextEventSequence() - 1;
+        std::uint64_t next = h.getNextEventSequence();
 
         for (int i = 0; i < 2; ++i)
             advanceHandle (h, 0.75_bd); // to 2.25, repeating at 1 and 2
+
+        // The first event is the start of the play it was already part way through
 
         auto events = read (h, next);
         REQUIRE (events.size() == 5);
@@ -585,10 +587,59 @@ TEST_CASE ("LaunchHandle: Events")
         checkEvent (events[4], Type::started, 2.0, 2.0);
     }
 
+    SUBCASE ("Nothing is kept until something reads")
+    {
+        LaunchHandle h;
+        h.play ({});
+        advanceHandle (h, 0.5_bd);
+        h.stop ({});
+        advanceHandle (h, 0.5_bd);
+
+        std::uint64_t next = 0;
+        CHECK (read (h, next).empty());
+        CHECK (next == 0);
+
+        // Stopped when it was first read, so there's nothing to start it with
+        advanceHandle (h, 0.5_bd);
+        CHECK (read (h, next).empty());
+    }
+
+    SUBCASE ("A clip playing when it's first read starts with the play it's in")
+    {
+        LaunchHandle h;
+        advanceHandle (h, 1_bd);
+        h.play (MonotonicBeat { 1.5_bp });
+
+        for (int i = 0; i < 4; ++i)
+            advanceHandle (h, 0.5_bd);  // to 3, started at 1.5
+
+        std::uint64_t next = h.getNextEventSequence();
+        CHECK (read (h, next).empty()); // until the audio thread next runs
+
+        h.stop (MonotonicBeat { 3.25_bp });
+        advanceHandle (h, 0.5_bd);
+
+        auto events = read (h, next);
+        REQUIRE (events.size() == 2);
+        checkEvent (events[0], Type::started, 1.5, 1.5);
+        checkEvent (events[1], Type::stopped, 3.25, 1.5);
+    }
+
     SUBCASE ("Readers are independent and are told when they've missed events")
     {
         LaunchHandle h;
-        std::uint64_t reader1 = 0, reader2 = 0;
+        std::uint64_t reader1 = h.getNextEventSequence(), reader2 = reader1;
+
+        for (int i = 0; i < 2; ++i)
+        {
+            h.play ({});
+            advanceHandle (h, 0.5_bd);
+            h.stop ({});
+            advanceHandle (h, 0.5_bd);
+        }
+
+        CHECK (read (h, reader1).size() == 4);
+        CHECK (reader1 == 4);
 
         for (int i = 0; i < 10; ++i)
         {
@@ -598,30 +649,19 @@ TEST_CASE ("LaunchHandle: Events")
             advanceHandle (h, 0.5_bd);
         }
 
-        CHECK (read (h, reader1).size() == 20);
-        CHECK (reader1 == 20);
-
-        for (int i = 0; i < 20; ++i)
-        {
-            h.play ({});
-            advanceHandle (h, 0.5_bd);
-            h.stop ({});
-            advanceHandle (h, 0.5_bd);
-        }
-
-        // reader1 is 40 behind, which is more than the history holds
+        // reader1 is 20 behind, which is more than the history holds
         std::vector<LaunchHandle::Event> events;
         CHECK (! h.readEvents (reader1, [&] (auto& e) { events.push_back (e); }));
         CHECK (events.size() == LaunchHandle::maxNumEvents);
-        CHECK (reader1 == 60);
+        CHECK (reader1 == 24);
         REQUIRE (! events.empty());
-        checkEvent (events.back(), Type::stopped, 29.5, 29.0);
+        checkEvent (events.back(), Type::stopped, 11.5, 11.0);
 
         // reader2 never read, so it gets the latest events too
         events.clear();
         CHECK (! h.readEvents (reader2, [&] (auto& e) { events.push_back (e); }));
         CHECK (events.size() == LaunchHandle::maxNumEvents);
-        CHECK (reader2 == 60);
+        CHECK (reader2 == 24);
     }
 
     SUBCASE ("Reading on another thread whilst the audio thread writes")
@@ -632,7 +672,6 @@ TEST_CASE ("LaunchHandle: Events")
         h.play ({});
         advanceHandle (h, 0.3_bd);
 
-        std::uint64_t next = h.getNextEventSequence();
         std::atomic<bool> finished { false };
         std::thread audioThread ([&]
                                  {
@@ -641,6 +680,9 @@ TEST_CASE ("LaunchHandle: Events")
 
                                      finished = true;
                                  });
+
+        // Only starts keeping events now, whilst the audio thread is running
+        std::uint64_t next = h.getNextEventSequence();
 
         std::optional<LaunchHandle::Event> last;
         int numRead = 0, numMissedReads = 0, numBadEvents = 0;

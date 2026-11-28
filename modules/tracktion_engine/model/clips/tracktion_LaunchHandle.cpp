@@ -19,6 +19,11 @@ LaunchHandle::LaunchHandle (const LaunchHandle& o)
     currentState.store (o.currentState.load());
 }
 
+LaunchHandle::~LaunchHandle()
+{
+    delete eventHistory.load();
+}
+
 LaunchHandle::PlayState LaunchHandle::getPlayingStatus() const
 {
     return currentPlayState.load (std::memory_order_acquire);
@@ -166,6 +171,16 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
     std::optional<CurrentState> syncFrom        = ns ? ns->stateToSyncFrom : std::nullopt;
 
     auto cs = currentState.load();
+    const auto history = eventHistory.load (std::memory_order_acquire);
+
+    // The first block that sees a new history starts it with the play it's part way through
+    if (history && ! history->hasStartedPlay)
+    {
+        history->hasStartedPlay = true;
+
+        if (playState == PlayState::playing && cs)
+            pushEvent (history, { Event::Type::started, cs->startBeat, cs->startMonotonicBeat, cs->startMonotonicBeat });
+    }
 
     // Records a change of play state part way in to this block, for readEvents()
     auto pushStopped = [&] (BeatDuration intoBlock)
@@ -174,15 +189,15 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
             return;
 
         const auto beat = MonotonicBeat { blockMonotonicBeatRange.v.getStart() + intoBlock };
-        pushEvent ({ Event::Type::stopped, blockEditBeatRange.getStart() + intoBlock, beat,
-                     cs ? cs->startMonotonicBeat : beat });
+        pushEvent (history, { Event::Type::stopped, blockEditBeatRange.getStart() + intoBlock, beat,
+                              cs ? cs->startMonotonicBeat : beat });
     };
 
     auto pushStarted = [&] (BeatDuration intoBlock, std::optional<MonotonicBeat> playStart)
     {
         const auto beat = MonotonicBeat { blockMonotonicBeatRange.v.getStart() + intoBlock };
-        pushEvent ({ Event::Type::started, blockEditBeatRange.getStart() + intoBlock, beat,
-                     playStart.value_or (beat) });
+        pushEvent (history, { Event::Type::started, blockEditBeatRange.getStart() + intoBlock, beat,
+                              playStart.value_or (beat) });
     };
 
     // Playhead isn't moving so just apply stop queued states straight away
@@ -511,14 +526,30 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
 }
 
 //==============================================================================
-std::uint64_t LaunchHandle::getNextEventSequence() const
+auto LaunchHandle::getOrCreateEventHistory() -> EventHistory&
 {
-    return numEventsWritten.load (std::memory_order_acquire);
+    if (auto history = eventHistory.load (std::memory_order_acquire))
+        return *history;
+
+    // Readers can be on any thread, so if two create one at once, only one is kept
+    auto newHistory = std::make_unique<EventHistory>();
+    EventHistory* expected = nullptr;
+
+    if (eventHistory.compare_exchange_strong (expected, newHistory.get(), std::memory_order_acq_rel))
+        return *newHistory.release();
+
+    return *expected;
 }
 
-bool LaunchHandle::readEvents (std::uint64_t& nextSequence, const std::function<void (const Event&)>& callback) const
+std::uint64_t LaunchHandle::getNextEventSequence()
 {
-    const auto end = numEventsWritten.load (std::memory_order_acquire);
+    return getOrCreateEventHistory().numEventsWritten.load (std::memory_order_acquire);
+}
+
+bool LaunchHandle::readEvents (std::uint64_t& nextSequence, const std::function<void (const Event&)>& callback)
+{
+    auto& history = getOrCreateEventHistory();
+    const auto end = history.numEventsWritten.load (std::memory_order_acquire);
     bool readAll = true;
 
     nextSequence = std::min (nextSequence, end);
@@ -533,7 +564,7 @@ bool LaunchHandle::readEvents (std::uint64_t& nextSequence, const std::function<
     {
         // The seqlock only makes a reader retry if it's read whilst being written,
         // which is when the history has wrapped all the way round to this slot
-        const auto slot = eventHistory[nextSequence % maxNumEvents].load();
+        const auto slot = history.slots[nextSequence % maxNumEvents].load();
 
         // Overwritten by a newer event since end was read. Stop here, so a gap only
         // ever comes before the events a call reads: the next call finds it's more
@@ -547,12 +578,15 @@ bool LaunchHandle::readEvents (std::uint64_t& nextSequence, const std::function<
     return readAll;
 }
 
-void LaunchHandle::pushEvent (Event e)
+void LaunchHandle::pushEvent (EventHistory* history, Event e)
 {
+    if (! history)
+        return;
+
     // Only the audio thread writes, so this doesn't need to be a read-modify-write
-    const auto sequence = numEventsWritten.load (std::memory_order_relaxed);
-    eventHistory[sequence % maxNumEvents].store ({ sequence, e });
-    numEventsWritten.store (sequence + 1, std::memory_order_release);
+    const auto sequence = history->numEventsWritten.load (std::memory_order_relaxed);
+    history->slots[sequence % maxNumEvents].store ({ sequence, e });
+    history->numEventsWritten.store (sequence + 1, std::memory_order_release);
 }
 
 void LaunchHandle::pushNextState (NextState s)
