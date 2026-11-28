@@ -17,7 +17,7 @@ All of this lives in `modules/tracktion_engine/playback/graph/tracktion_RackBenc
 
 - **Edits.** `RackMixBus` (86 audio tracks, 1,062 Nodes, all cheap), `RackMixBusLoaded` (a 10 us synthetic plugin load on every track) and `RackMixBusBlocked` (one 375 us load in front of a Rack, a 50 us load on each of the nine tracks sharing it). 96 kHz, 128 and 512 sample blocks.
 - **Real-time cadence.** A driver thread sleeps until each block's deadline and then processes one block, so the workers really do sleep between blocks. Built with `ENGINE_BENCHMARKS_RACKS_REALTIME=1`. On macOS the threads join an audio workgroup the benchmark creates.
-- **Switches** (environment variables): `TE_RT_ONLY`, `TE_RT_SECONDS`, `TE_RT_STRATEGIES` (names of the strategies to run), `TE_RT_ROTATE` (run order), `TE_RT_WORKGROUP=0`, `TE_RACK_EDITS`.
+- **Switches.** `RealTimeBenchmarkSettings` (in `tracktion_core/utilities/tracktion_Benchmark.h`) leaves out the offline renders and sets how long each row is measured for. During the investigation there were also environment variables to pick the Edits and strategies, rotate the run order and turn the workgroup off. They went with the experimental strategies; rebuild something like them before repeating this, as a full run of everything took over 20 minutes.
 - **Numbers** are the wall-clock time of one `process()` call for the whole graph, in microseconds. Percentiles come from a log-bucketed histogram with about 3% resolution, so many values are bucket edges.
 - **Machines.** An M2 Max (8 performance and 4 efficiency cores, 11 workers), and the hosted CI runners (4 vCPU Linux and Windows VMs, 3 workers).
 
@@ -122,7 +122,8 @@ Things that were believed for a while and are wrong or unproven. Don't rediscove
 
 Not fixed. About 1% of unloaded and 10-15% of loaded multi-threaded offline benchmark renders have one block that takes up to a second.
 
-- **Cause.** The render thread runs at normal priority and the pool threads are real-time. The Node queue (`rigtorp::MPMCQueue`) claims a slot and then publishes it. If the render thread is descheduled between the two, every pop fails while `numNodesQueued` is above zero, so the pool threads spin without sleeping and starve it.
+- **Cause.** The render thread runs at normal priority and the pool threads are real-time. The Node queue (`rigtorp::MPMCQueue`) is strictly first in, first out: a push claims the next slot and then publishes it, and a pop can only take the oldest slot. If the render thread is descheduled between claiming and publishing, Nodes that other threads push after it are published but can't be popped. `numNodesQueued` counts those, correctly, so the pool threads see work, fail to pop it and loop without pausing or sleeping, which starves the render thread.
+- **About `numNodesQueued`.** It dates from when the queue was a `moodycamel::ConcurrentQueue` (2020), whose dequeue can fail while it holds items and whose size is approximate. With the current queue it duplicates `empty()`, at the cost of two writes per queued Node to a counter every idle thread reads. Removing it was not tried, and would not fix the stall on its own: the queue reports "not empty" in the same state. The fix is for a failed pop to count as nothing to do.
 - **How it was caught.** An in-process watchdog thread that, when a block ran over 50 ms, dumped every thread's run state, priority, CPU time and stack. A sampling profiler started too late.
 - **Two fixes, each tested over 72 loaded renders:** leaving pool threads at normal priority for offline renders (0 stalls, worst block 20 ms, 5-15% faster on average) and backing off when a dequeue fails (0 stalls, worst 21 ms). Unchanged: 8 renders with a block over 50 ms, worst 1,369 ms.
 - **Not known:** why semaphore pools end the stall at almost exactly one second, and what priority an application's export thread runs at, so how often real exports hit this.
@@ -136,6 +137,9 @@ Not fixed. About 1% of unloaded and 10-15% of loaded multi-threaded offline benc
 - **Confirming the slowed-cores explanation** with `powermetrics`.
 - **A block-counter pool on OS primitives** instead of `std::atomic::wait` (no proxy table, no hidden yields, no library bugs). A manual-reset event or direct `WaitOnAddress` on Windows was never tried either.
 - **Why three of eleven workers arrive 200 us late** on the Mac and only the performance cores do the work.
-- **Merging the player's two serial passes** and **collapsing linear chains of Nodes into one schedulable unit**. Both were on the original list and never tried.
+- **Removing `numNodesQueued`** in favour of the queue's own state (see the stall section).
+- **Removing pooled buffer allocation** (`Node::retain`/`release`, `deallocateAudioBuffer`, `AudioBufferPool`, `enablePooledMemoryAllocations`). It is off by default everywhere, no unit test enables it and nothing else uses the reference counting. With it off the remaining cost is small: a retain and release of the root Node each block and a few branches per Node. `allocateAudioBuffer` has to stay, or be replaced, because `CombiningNode` uses it without a pool to point its internal Nodes at one shared buffer.
+- **Merging the player's two serial passes.** On the original list and never tried.
+- **Collapsing linear chains of Nodes into one schedulable unit** was also on that list and is not worth doing. The player already hands the first output that becomes ready straight back to the thread that finished its input (`RETURN_MID_NODES_OPTIMISATION`), which covers chains and fan-outs alike: on `RackMixBus` 841 of the 1,062 Nodes run that way and never touch the queue. All a precomputed chain would save is the atomic decrement of each single-input Node's counter.
 - **Per-Node timing** and synthetic graphs with controlled work per Node. `SyntheticLoadPlugin` is a first step.
 - **The Linux blocked run's 2.6-4.5 ms blocks** with the mid-block signal: one CI run, not reproduced or explained.
