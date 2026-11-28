@@ -275,6 +275,26 @@ private:
 
 //==============================================================================
 /**
+    Settings for the benchmarks that process an Edit at the cadence of an audio
+    device (see ENGINE_BENCHMARKS_RACKS_REALTIME). The defaults are what the
+    Benchmarks runner uses. An app that runs the benchmarks for a user can
+    change these first, e.g. to leave out the offline renders.
+*/
+struct RealTimeBenchmarkSettings
+{
+    bool onlyRunRealTimeBenchmarks = false;     /**< Leaves out the benchmarks that aren't at a real-time cadence. */
+    double secondsToMeasure = 5.0;              /**< How long each configuration is measured for. */
+
+    /** Returns the settings the benchmarks use. */
+    static RealTimeBenchmarkSettings& get()
+    {
+        static RealTimeBenchmarkSettings settings;
+        return settings;
+    }
+};
+
+//==============================================================================
+/**
     Helper class for measuring a benchmark and adding it to the singleton BenchmarkList list.
     @code
     {

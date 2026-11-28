@@ -118,12 +118,8 @@ public:
         auto& engine = *tracktion::engine::Engine::getEngines()[0];
 
         runRackMixBusTest (engine, ts, SyntheticLoad::none);
-
-        // These take too long in a debug build to be worth running there
-       #if ! JUCE_DEBUG
         runRackMixBusTest (engine, ts, SyntheticLoad::allTracks);
         runRackMixBusTest (engine, ts, SyntheticLoad::blockedRack);
-       #endif
 
         if (! isRealTimeOnly())
             runMultipleSerialRacksBenchmark (engine);
@@ -294,13 +290,6 @@ public:
 
         const auto editName = getEditName (syntheticLoad);
 
-        // TE_RACK_EDITS can be set to a comma separated list of the Edit names to run
-        if (const auto names = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("TE_RACK_EDITS", {}), ",", {});
-            ! names.isEmpty() && ! names.contains (editName))
-        {
-            return;
-        }
-
         auto edit = openEditFromZipData (engine, RackMixBus_zip, sizeof (RackMixBus_zip));
         const double fileLength = 20.0;
         auto sinFile = graph::test_utilities::getSinFile<juce::WavAudioFormat> (ts.sampleRate, fileLength, 2);
@@ -431,10 +420,10 @@ public:
                  ThreadPoolStrategy::lightweightSemaphoreWakeQueued };
     }
 
-    /** Set the TE_RT_ONLY environment variable to only run the real-time benchmark. */
+    /** @see RealTimeBenchmarkSettings */
     static bool isRealTimeOnly()
     {
-        return juce::SystemStats::getEnvironmentVariable ("TE_RT_ONLY", {}).isNotEmpty();
+        return RealTimeBenchmarkSettings::get().onlyRunRealTimeBenchmarks;
     }
 
    #if ENGINE_BENCHMARKS_RACKS_REALTIME
@@ -449,32 +438,10 @@ public:
         using namespace benchmark_utilities;
         using namespace tracktion::graph;
         const double warmUpSeconds = 0.5;
-        const double measuredSeconds = juce::SystemStats::getEnvironmentVariable ("TE_RT_SECONDS", "5").getDoubleValue();
+        const double measuredSeconds = RealTimeBenchmarkSettings::get().secondsToMeasure;
 
-        auto strategies = getTrackedThreadPoolStrategies();
-
-        // TE_RT_STRATEGIES can be set to a comma separated list of the names of
-        // any of the strategies to run instead
-        if (const auto names = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("TE_RT_STRATEGIES", {}), ",", {});
-            ! names.isEmpty())
-        {
-            strategies = graph::test_utilities::getThreadPoolStrategies();
-            std::erase_if (strategies, [&names] (auto strategy) { return ! names.contains (graph::test_utilities::getName (strategy)); });
-        }
-
-        if (strategies.empty())
-            return;
-
-        // On macOS the threads join a workgroup, as they would with an audio
-        // device, unless TE_RT_WORKGROUP is set to 0
+        // On macOS the threads join a workgroup, as they would with an audio device
         graph::RealTimeWorkgroup workgroup;
-        const auto useWorkgroup = juce::SystemStats::getEnvironmentVariable ("TE_RT_WORKGROUP", "1").getIntValue() != 0;
-
-        // Setting TE_RT_ROTATE changes the order so that the strategies
-        // aren't always measured in the same position
-        std::rotate (strategies.begin(),
-                     strategies.begin() + (juce::SystemStats::getEnvironmentVariable ("TE_RT_ROTATE", "0").getIntValue() % static_cast<int> (strategies.size())),
-                     strategies.end());
 
         for (int blockSize : { 128, 512 })
         {
@@ -482,7 +449,7 @@ public:
 
             BenchmarkOptions opts { &edit, editName, ts, MultiThreaded::no, LockFree::yes, ThreadPoolStrategy::conditionVariable };
             opts.isRealTime = RealTime::yes;
-            opts.realTimeWorkgroup = useWorkgroup ? &workgroup : nullptr;
+            opts.realTimeWorkgroup = &workgroup;
             opts.numWarmUpBlocks = juce::roundToInt (warmUpSeconds * ts.sampleRate / blockSize);
             opts.durationToRender = warmUpSeconds + measuredSeconds;
 
@@ -492,7 +459,7 @@ public:
 
             opts.isMultiThreaded = MultiThreaded::yes;
 
-            for (auto strategy : strategies)
+            for (auto strategy : getTrackedThreadPoolStrategies())
             {
                 opts.poolType = strategy;
                 renderEdit (*this, opts);
