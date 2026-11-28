@@ -66,8 +66,22 @@ public:
         /** Destructor. */
         virtual ~Listener() = default;
 
-        /** Destructor. */
+        /** Called when a slot's play, queued or recording state changes. */
         virtual void slotUpdated (int audioTrackIndex, int slotIndex) = 0;
+
+        /** Called with each start and stop of a clip in a slot, at the exact beat
+            it happened on, in the order they happened.
+            The first events for a clip can include a start for a play it was
+            already part way through.
+            @see LaunchHandle::readEvents
+        */
+        virtual void clipLaunchEvent (Clip&, const LaunchHandle::Event&) {}
+
+        /** Called if events for a clip were missed, because more happened between
+            two updates than a LaunchHandle keeps. Any events after this are newer
+            than the missed ones. Use the LaunchHandle's state to find where it is now.
+        */
+        virtual void clipLaunchEventsMissed (Clip&) {}
     };
 
     /** Adds a Listener. */
@@ -75,6 +89,12 @@ public:
 
     /** Removes a previously added Listener. */
     void removeListener (Listener*);
+
+    /** Calls the listeners with any launch events that have happened since the
+        last update, without waiting for the next timer callback.
+        Use this before acting on a change of state, so earlier events come first.
+    */
+    void dispatchLaunchEvents();
 
 private:
     juce::ValueTree scenesState;
@@ -97,6 +117,16 @@ private:
     };
 
     std::map<std::pair<int, int>, Value> lastStates;
+
+    struct EventReader
+    {
+        std::shared_ptr<LaunchHandle> launchHandle;
+        std::uint64_t nextSequence = 0;
+        uint32_t lastSeen = 0;
+    };
+
+    std::map<EditItemID, EventReader> eventReaders;
+    uint32_t eventCallback = 0;
 
     juce::ListenerList<Listener> listeners;
 

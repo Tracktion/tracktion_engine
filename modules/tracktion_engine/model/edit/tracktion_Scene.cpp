@@ -64,6 +64,60 @@ void SceneWatcher::removeListener (Listener* l)
     listeners.remove (l);
 }
 
+void SceneWatcher::dispatchLaunchEvents()
+{
+    struct ClipEvents
+    {
+        Clip::Ptr clip;
+        bool missedEvents = false;
+        std::vector<LaunchHandle::Event> events;
+    };
+
+    std::vector<ClipEvents> clipEvents;
+
+    // Reads them all before calling any listeners, in case they change the slots
+    for (auto at : getAudioTracks (edit))
+    {
+        for (auto slot : at->getClipSlotList().getClipSlots())
+        {
+            auto c = slot->getClip();
+
+            if (! c)
+                continue;
+
+            auto lh = c->getLaunchHandle();
+
+            if (! lh)
+                continue;
+
+            auto& reader = eventReaders[c->itemID];
+            reader.lastSeen = eventCallback;
+
+            if (reader.launchHandle != lh)
+                reader = { lh, lh->getNextEventSequence(), eventCallback };
+
+            ClipEvents ce { c, false, {} };
+            ce.missedEvents = ! lh->readEvents (reader.nextSequence,
+                                                [&ce] (auto& e) { ce.events.push_back (e); });
+
+            if (ce.missedEvents || ! ce.events.empty())
+                clipEvents.push_back (std::move (ce));
+        }
+    }
+
+    std::erase_if (eventReaders, [this] (auto& r) { return r.second.lastSeen != eventCallback; });
+    ++eventCallback;
+
+    for (auto& ce : clipEvents)
+    {
+        if (ce.missedEvents)
+            listeners.call ([&ce] (Listener& l) { l.clipLaunchEventsMissed (*ce.clip); });
+
+        for (auto& e : ce.events)
+            listeners.call ([&ce, &e] (Listener& l) { l.clipLaunchEvent (*ce.clip, e); });
+    }
+}
+
 void SceneWatcher::checkForScenes()
 {
     if (scenesState.getNumChildren() == 0)
@@ -95,6 +149,8 @@ SceneWatcher::RecordingState SceneWatcher::getRecordingState (ClipSlot& slot)
 
 void SceneWatcher::timerCallback()
 {
+    dispatchLaunchEvents();
+
     auto update = [&] (int trackIdx, int slotIdx, LaunchHandle::PlayState p, std::optional<LaunchHandle::QueueState> q, RecordingState r)
     {
         auto key = std::pair<int,int> (trackIdx, slotIdx);
