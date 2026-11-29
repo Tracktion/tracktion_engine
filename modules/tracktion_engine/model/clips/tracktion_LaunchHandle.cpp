@@ -19,11 +19,6 @@ LaunchHandle::LaunchHandle (const LaunchHandle& o)
     currentState.store (o.currentState.load());
 }
 
-LaunchHandle::~LaunchHandle()
-{
-    delete eventHistory.load();
-}
-
 LaunchHandle::PlayState LaunchHandle::getPlayingStatus() const
 {
     return currentPlayState.load (std::memory_order_acquire);
@@ -171,7 +166,7 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
     std::optional<CurrentState> syncFrom        = ns ? ns->stateToSyncFrom : std::nullopt;
 
     auto cs = currentState.load();
-    const auto history = eventHistory.load (std::memory_order_acquire);
+    const auto history = eventHistory.pointer.load (std::memory_order_acquire);
 
     // The first block that sees a new history starts it with the play it's part way through
     if (history && ! history->hasStartedPlay)
@@ -528,14 +523,14 @@ auto LaunchHandle::advance (const SyncRange& syncRange) -> SplitStatus
 //==============================================================================
 auto LaunchHandle::getOrCreateEventHistory() -> EventHistory&
 {
-    if (auto history = eventHistory.load (std::memory_order_acquire))
+    if (auto history = eventHistory.pointer.load (std::memory_order_acquire))
         return *history;
 
     // Readers can be on any thread, so if two create one at once, only one is kept
     auto newHistory = std::make_unique<EventHistory>();
     EventHistory* expected = nullptr;
 
-    if (eventHistory.compare_exchange_strong (expected, newHistory.get(), std::memory_order_acq_rel))
+    if (eventHistory.pointer.compare_exchange_strong (expected, newHistory.get(), std::memory_order_acq_rel))
         return *newHistory.release();
 
     return *expected;

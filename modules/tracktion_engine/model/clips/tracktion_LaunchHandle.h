@@ -45,9 +45,6 @@ public:
     /** Creates a copy of another LaunchHandle. */
     LaunchHandle (const LaunchHandle&);
 
-    /** Destructor. */
-    ~LaunchHandle();
-
     /** Returns the current playback state. */
     PlayState getPlayingStatus() const;
 
@@ -236,8 +233,18 @@ private:
         bool hasStartedPlay = false;    // audio-only
     };
 
+    // Owns a pointer that can be set atomically, which a unique_ptr can't be
+    struct AtomicOwner
+    {
+        AtomicOwner() = default;
+        AtomicOwner (const AtomicOwner&) = delete;
+        ~AtomicOwner()  { delete pointer.load(); }
+
+        std::atomic<EventHistory*> pointer { nullptr };
+    };
+
     // Created by the first reader and kept until the handle is deleted
-    std::atomic<EventHistory*> eventHistory { nullptr };
+    AtomicOwner eventHistory;
 
     EventHistory& getOrCreateEventHistory();
     static void pushEvent (EventHistory*, Event);
