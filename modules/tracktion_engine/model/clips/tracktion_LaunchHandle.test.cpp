@@ -491,6 +491,157 @@ TEST_CASE ("LaunchHandle: The last played range covers the whole play")
     }
 }
 
+TEST_CASE ("LaunchHandle: Legato launching")
+{
+    LaunchHandle sourceHandle, destHandle;
+
+    SyncRange syncRange;
+    auto advancePlayhead = [&] (auto duration)
+    {
+        auto newEnd = syncRange.end;
+        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
+        newEnd.beat = newEnd.beat + duration;
+        syncRange = SyncRange { syncRange.end, newEnd };
+    };
+
+
+    // Init status
+    CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
+    CHECK (! sourceHandle.getQueuedStatus());
+
+    CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
+    CHECK (! destHandle.getQueuedStatus());
+
+    // Start source
+    {
+        sourceHandle.play (MonotonicBeat { 1_bp });
+        CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
+        CHECK (sourceHandle.getQueuedStatus() == LaunchHandle::QueueState::playQueued);
+    }
+
+    // Advance timeline
+    {
+        advancePlayhead (3_bd);
+        sourceHandle.advance (syncRange);
+        destHandle.advance (syncRange);
+    }
+
+    // Switch at 4 bp
+    {
+        const auto switchBeat = MonotonicBeat { 4_bp };
+        destHandle.playSynced (sourceHandle, switchBeat);
+        sourceHandle.stop (switchBeat);
+    }
+
+    // Advance source another 2 bd
+    {
+        advancePlayhead (2_bd);
+        auto s = sourceHandle.advance (syncRange);
+        CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
+        CHECK (! sourceHandle.getQueuedStatus());
+
+        CHECK (s.isSplit);
+        CHECK (s.playing1);
+        CHECK (s.range1 == BeatRange (3_bp, 4_bp));
+        CHECK (s.playStartTime1 == 1_bp);
+        CHECK (! s.playing2);
+        CHECK (s.range2 == BeatRange (4_bp, 5_bp));
+        CHECK (! s.playStartTime2);
+    }
+
+    // Advance dest the same 2 bd
+    {
+        auto s = destHandle.advance (syncRange);
+        CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
+        CHECK (! destHandle.getQueuedStatus());
+
+        CHECK (s.isSplit);
+        CHECK (! s.playing1);
+        CHECK (s.range1 == BeatRange (3_bp, 4_bp));
+        CHECK (! s.playStartTime1);
+        CHECK (s.playing2);
+        CHECK (s.range2 == BeatRange (4_bp, 5_bp));
+        CHECK (s.playStartTime2 == 1_bp);
+
+        CHECK (destHandle.getPlayedRange()->getStart() == 1_bp);
+        CHECK (destHandle.getPlayedMonotonicRange()->v.getStart() == 1_bp);
+    }
+}
+
+TEST_CASE ("LaunchHandle: Legato launch edge cases")
+{
+    LaunchHandle sourceHandle, destHandle;
+
+    SyncRange syncRange;
+    auto advancePlayhead = [&] (BeatDuration duration)
+    {
+        auto newEnd = syncRange.end;
+        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
+        newEnd.beat = newEnd.beat + duration;
+        syncRange = SyncRange { syncRange.end, newEnd };
+        return syncRange;
+    };
+
+    // The source plays from beat 1
+    sourceHandle.play (MonotonicBeat { 1_bp });
+    sourceHandle.advance (advancePlayhead (3_bd));  // 0-3
+    destHandle.advance (syncRange);
+    REQUIRE (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
+
+    SUBCASE ("A legato launch first seen after its position plays in phase from the first block")
+    {
+        // e.g. an unquantised launch, which has passed by the time the audio thread sees it
+        const auto switchBeat = MonotonicBeat { 2_bp };
+        destHandle.playSynced (sourceHandle, switchBeat);
+        sourceHandle.stop (switchBeat);
+
+        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
+        CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
+        CHECK (! s.isSplit);
+        CHECK (s.playing1);
+        CHECK (s.range1 == BeatRange (3_bp, 5_bp));
+        CHECK (s.playStartTime1 == 1_bp);
+
+        CHECK (destHandle.getPlayedRange() == BeatRange (1_bp, 5_bp));
+        REQUIRE (destHandle.getPlayedMonotonicRange());
+        CHECK (destHandle.getPlayedMonotonicRange()->v == BeatRange (1_bp, 5_bp));
+
+        // And carries on from the same start
+        s = destHandle.advance (advancePlayhead (1_bd));        // 5-6
+        CHECK (s.playing1);
+        CHECK (s.playStartTime1 == 1_bp);
+        CHECK (destHandle.getPlayedRange() == BeatRange (1_bp, 6_bp));
+    }
+
+    SUBCASE ("A relaunch after a cancelled legato launch doesn't sync to the old clip")
+    {
+        destHandle.playSynced (sourceHandle, MonotonicBeat { 8_bp });
+        destHandle.stop ({});
+        CHECK (! destHandle.getQueuedStatus());
+
+        destHandle.play (MonotonicBeat { 4_bp });
+        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
+        CHECK (s.isSplit);
+        CHECK (s.playing2);
+        CHECK (s.playStartTime2 == 4_bp);
+        REQUIRE (destHandle.getPlayedRange());
+        CHECK (destHandle.getPlayedRange()->getStart() == 4_bp);
+    }
+
+    SUBCASE ("A launch replacing a queued legato launch doesn't sync to the old clip")
+    {
+        destHandle.playSynced (sourceHandle, MonotonicBeat { 8_bp });
+        destHandle.play (MonotonicBeat { 4_bp });
+
+        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
+        CHECK (s.isSplit);
+        CHECK (s.playing2);
+        CHECK (s.playStartTime2 == 4_bp);
+        REQUIRE (destHandle.getPlayedRange());
+        CHECK (destHandle.getPlayedRange()->getStart() == 4_bp);
+    }
+}
+
 TEST_CASE ("LaunchHandle: Events")
 {
     using Type = LaunchHandle::Event::Type;
@@ -728,157 +879,6 @@ TEST_CASE ("LaunchHandle: Events")
         CHECK (numRead > 0);
         CHECK (next == h.getNextEventSequence());
         MESSAGE ("Read " << numRead << " events, missing some on " << numMissedReads << " reads");
-    }
-}
-
-TEST_CASE ("LaunchHandle: Legato launching")
-{
-    LaunchHandle sourceHandle, destHandle;
-
-    SyncRange syncRange;
-    auto advancePlayhead = [&] (auto duration)
-    {
-        auto newEnd = syncRange.end;
-        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
-        newEnd.beat = newEnd.beat + duration;
-        syncRange = SyncRange { syncRange.end, newEnd };
-    };
-
-
-    // Init status
-    CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
-    CHECK (! sourceHandle.getQueuedStatus());
-
-    CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
-    CHECK (! destHandle.getQueuedStatus());
-
-    // Start source
-    {
-        sourceHandle.play (MonotonicBeat { 1_bp });
-        CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
-        CHECK (sourceHandle.getQueuedStatus() == LaunchHandle::QueueState::playQueued);
-    }
-
-    // Advance timeline
-    {
-        advancePlayhead (3_bd);
-        sourceHandle.advance (syncRange);
-        destHandle.advance (syncRange);
-    }
-
-    // Switch at 4 bp
-    {
-        const auto switchBeat = MonotonicBeat { 4_bp };
-        destHandle.playSynced (sourceHandle, switchBeat);
-        sourceHandle.stop (switchBeat);
-    }
-
-    // Advance source another 2 bd
-    {
-        advancePlayhead (2_bd);
-        auto s = sourceHandle.advance (syncRange);
-        CHECK (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::stopped);
-        CHECK (! sourceHandle.getQueuedStatus());
-
-        CHECK (s.isSplit);
-        CHECK (s.playing1);
-        CHECK (s.range1 == BeatRange (3_bp, 4_bp));
-        CHECK (s.playStartTime1 == 1_bp);
-        CHECK (! s.playing2);
-        CHECK (s.range2 == BeatRange (4_bp, 5_bp));
-        CHECK (! s.playStartTime2);
-    }
-
-    // Advance dest the same 2 bd
-    {
-        auto s = destHandle.advance (syncRange);
-        CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
-        CHECK (! destHandle.getQueuedStatus());
-
-        CHECK (s.isSplit);
-        CHECK (! s.playing1);
-        CHECK (s.range1 == BeatRange (3_bp, 4_bp));
-        CHECK (! s.playStartTime1);
-        CHECK (s.playing2);
-        CHECK (s.range2 == BeatRange (4_bp, 5_bp));
-        CHECK (s.playStartTime2 == 1_bp);
-
-        CHECK (destHandle.getPlayedRange()->getStart() == 1_bp);
-        CHECK (destHandle.getPlayedMonotonicRange()->v.getStart() == 1_bp);
-    }
-}
-
-TEST_CASE ("LaunchHandle: Legato launch edge cases")
-{
-    LaunchHandle sourceHandle, destHandle;
-
-    SyncRange syncRange;
-    auto advancePlayhead = [&] (BeatDuration duration)
-    {
-        auto newEnd = syncRange.end;
-        newEnd.monotonicBeat.v = newEnd.monotonicBeat.v + duration;
-        newEnd.beat = newEnd.beat + duration;
-        syncRange = SyncRange { syncRange.end, newEnd };
-        return syncRange;
-    };
-
-    // The source plays from beat 1
-    sourceHandle.play (MonotonicBeat { 1_bp });
-    sourceHandle.advance (advancePlayhead (3_bd));  // 0-3
-    destHandle.advance (syncRange);
-    REQUIRE (sourceHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
-
-    SUBCASE ("A legato launch first seen after its position plays in phase from the first block")
-    {
-        // e.g. an unquantised launch, which has passed by the time the audio thread sees it
-        const auto switchBeat = MonotonicBeat { 2_bp };
-        destHandle.playSynced (sourceHandle, switchBeat);
-        sourceHandle.stop (switchBeat);
-
-        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
-        CHECK (destHandle.getPlayingStatus() == LaunchHandle::PlayState::playing);
-        CHECK (! s.isSplit);
-        CHECK (s.playing1);
-        CHECK (s.range1 == BeatRange (3_bp, 5_bp));
-        CHECK (s.playStartTime1 == 1_bp);
-
-        CHECK (destHandle.getPlayedRange() == BeatRange (1_bp, 5_bp));
-        REQUIRE (destHandle.getPlayedMonotonicRange());
-        CHECK (destHandle.getPlayedMonotonicRange()->v == BeatRange (1_bp, 5_bp));
-
-        // And carries on from the same start
-        s = destHandle.advance (advancePlayhead (1_bd));        // 5-6
-        CHECK (s.playing1);
-        CHECK (s.playStartTime1 == 1_bp);
-        CHECK (destHandle.getPlayedRange() == BeatRange (1_bp, 6_bp));
-    }
-
-    SUBCASE ("A relaunch after a cancelled legato launch doesn't sync to the old clip")
-    {
-        destHandle.playSynced (sourceHandle, MonotonicBeat { 8_bp });
-        destHandle.stop ({});
-        CHECK (! destHandle.getQueuedStatus());
-
-        destHandle.play (MonotonicBeat { 4_bp });
-        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
-        CHECK (s.isSplit);
-        CHECK (s.playing2);
-        CHECK (s.playStartTime2 == 4_bp);
-        REQUIRE (destHandle.getPlayedRange());
-        CHECK (destHandle.getPlayedRange()->getStart() == 4_bp);
-    }
-
-    SUBCASE ("A launch replacing a queued legato launch doesn't sync to the old clip")
-    {
-        destHandle.playSynced (sourceHandle, MonotonicBeat { 8_bp });
-        destHandle.play (MonotonicBeat { 4_bp });
-
-        auto s = destHandle.advance (advancePlayhead (2_bd));   // 3-5
-        CHECK (s.isSplit);
-        CHECK (s.playing2);
-        CHECK (s.playStartTime2 == 4_bp);
-        REQUIRE (destHandle.getPlayedRange());
-        CHECK (destHandle.getPlayedRange()->getStart() == 4_bp);
     }
 }
 
