@@ -188,6 +188,75 @@ TEST_SUITE ("tracktion_graph")
             }
         }
     }
+
+    TEST_CASE ("PlayHead: Empty loop range")
+    {
+        // An empty loop range can't be wrapped into so positions pass through unchanged
+        CHECK_EQ (PlayHead::linearPositionToLoopPosition (1'234, {}), (int64_t) 1'234);
+        CHECK_EQ (PlayHead::linearPositionToLoopPosition (1'234, { 500, 500 }), (int64_t) 1'234);
+        CHECK_EQ (PlayHead::linearPositionToLoopPosition (-1'234, { 500, 500 }), (int64_t) -1'234);
+
+        // Enabling looping with an empty range (e.g. the transport's loop being turned
+        // off and back on) mustn't leave the play head looping over nothing
+        {
+            PlayHead playHead;
+            playHead.play ({ 0, 10'000 }, false);
+            playHead.setReferenceSampleRange ({ 1'500, 2'000 });
+            CHECK_EQ (playHead.getPosition(), (int64_t) 1'500);
+
+            playHead.setLoopRange (true, { 1'000, 2'000 });
+            CHECK (playHead.isLooping());
+            CHECK_EQ (playHead.getPosition(), (int64_t) 1'500);
+
+            playHead.setLoopRange (false, {});
+            CHECK (! playHead.isLooping());
+            CHECK_EQ (playHead.getPosition(), (int64_t) 1'500);
+
+            playHead.setLoopRange (true, {});
+            CHECK (! playHead.isLooping());
+            CHECK_EQ (playHead.getPosition(), (int64_t) 1'500);
+
+            const auto tr = referenceSampleRangeToSplitTimelineRange (playHead, { 1'500, 2'000 });
+            CHECK (! tr.isSplit);
+            CHECK_EQ (tr.timelineRange1.getStart(), (int64_t) 1'500);
+            CHECK_EQ (tr.timelineRange1.getEnd(), (int64_t) 2'000);
+
+            playHead.setLoopRange (true, { 1'000, 2'000 });
+            CHECK (playHead.isLooping());
+            CHECK_EQ (playHead.getPosition(), (int64_t) 1'500);
+        }
+
+        // Toggling the loop on and off while another thread reads the position
+        // mustn't ever see looping with an empty range
+        {
+            PlayHead playHead;
+            playHead.play ({ 0, 10'000 }, false);
+            playHead.setReferenceSampleRange ({ 1'500, 2'000 });
+
+            std::atomic<bool> finished { false };
+            std::thread reader ([&]
+            {
+                int64_t referencePos = 1'500;
+
+                while (! finished.load (std::memory_order_acquire))
+                {
+                    referencePos += 10;
+                    playHead.setReferenceSampleRange ({ referencePos, referencePos + 10 });
+                    [[maybe_unused]] const auto tr = referenceSampleRangeToSplitTimelineRange (playHead, { referencePos, referencePos + 10 });
+                }
+            });
+
+            for (int i = 0; i < 10'000; ++i)
+            {
+                playHead.setLoopRange (true, { 1'000, 2'000 }, false);
+                playHead.setLoopRange (false, {}, false);
+            }
+
+            finished.store (true, std::memory_order_release);
+            reader.join();
+            CHECK (! playHead.isLooping());
+        }
+    }
 }
 
 } // namespace tracktion::inline graph
