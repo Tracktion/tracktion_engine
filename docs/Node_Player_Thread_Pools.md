@@ -6,9 +6,9 @@ The aim was fewer peak overruns and better use of the threads during real-time p
 
 ## Where things stand
 
-- **Default strategy: unchanged.** `ThreadPoolStrategy::lightweightSemHybrid` (24 pause rounds, 25 `yield()` rounds, then a semaphore).
-- **Candidate to replace it: `lightweightSemaphoreWakeQueued`.** Threads go straight to the semaphore when no Nodes are queued. Only threads that are asleep are signalled, at the start of a block and again whenever a Node queues work for other threads part way through one. Selectable with `EditPlaybackContext::setThreadPoolStrategy`.
-- **Tracked in CI:** the Rack benchmarks run single threaded, the default and the candidate, offline and at a real-time cadence, on three Edits (see below).
+- **Default strategy: `lightweightSemaphoreWakeQueued`** since 2026-11-30. Threads go straight to the semaphore when no Nodes are queued. Only threads that are asleep are signalled, at the start of a block and again whenever a Node queues work for other threads part way through one.
+- **Previous default: `lightweightSemHybrid`** (24 pause rounds, 25 `yield()` rounds, then a semaphore). Still selectable with `EditPlaybackContext::setThreadPoolStrategy`. It was replaced because the new default's mean block on the blocked Edit was 21-33% shorter on every machine measured, and level or better on the loaded Edits. Its one loss is the Mac's unloaded Edit. See "The candidate against the default", where the new default is still called the candidate.
+- **Tracked in CI:** the Rack benchmarks run single threaded, the default and the previous default, offline and at a real-time cadence, on three Edits (see below).
 - **Removed again:** the eleven experimental strategies in "What was tried and dropped" and the `wake_experiment` counters in the player that produced the CPU, wake-up and signal timings quoted here. The code is in the history of the pull request that added this document (tracktion_engine#508), in the commits before "Removed the experimental thread pool strategies".
 
 ## How it was measured
