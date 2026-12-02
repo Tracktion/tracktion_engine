@@ -657,6 +657,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
 std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& clip, bool includeARA,
                                                                 const CreateNodeParams& params, ClipRole role)
 {
+    if (clip.getPosition().getLength() < Clip::minimumLength)
+        return {};
+
     if (clip.canUseProxy())
     {
         assert (role == ClipRole::arranger);
@@ -879,7 +882,7 @@ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerCli
 std::unique_ptr<tracktion::graph::Node> createNodeForClip (Clip& clip, const TrackMuteState& trackMuteState,
                                                            const CreateNodeParams& params, ClipRole role)
 {
-    if (clip.disabled)
+    if (clip.disabled || clip.getPosition().getLength() < Clip::minimumLength)
         return {};
 
     // N.B. This must be checked first as a ContainerClip is an AudioClipBase
@@ -1267,9 +1270,9 @@ std::unique_ptr<tracktion::graph::Node> createSidechainInputNodeForPlugin (Plugi
             const int destIndex = w->destChannelIndex;
 
             if (sourceIndex < trackChannels)
-                directChannelMap.entries.emplace_back (sourceIndex, destIndex);
+                directChannelMap.entries.push_back ({ sourceIndex, destIndex });
             else
-                sidechainChannelMap.entries.emplace_back (sourceIndex - trackChannels, destIndex);
+                sidechainChannelMap.entries.push_back ({ sourceIndex - trackChannels, destIndex });
         }
     }
 
@@ -1913,7 +1916,7 @@ std::unique_ptr<tracktion::graph::Node> createNodeForDevice (EditPlaybackContext
         for (const auto& channel : waveDevice->getChannels())
         {
             if (channel.indexInDevice != -1)
-                channelMap.entries.emplace_back (sourceIndex, channel.indexInDevice);
+                channelMap.entries.push_back ({ sourceIndex, channel.indexInDevice });
 
             ++sourceIndex;
         }
