@@ -14,6 +14,10 @@
  #include <windows.h>
 #endif
 
+#ifdef __linux__
+ #include <sys/resource.h>
+#endif
+
 #if JUCE_MAC
  #include <AudioToolbox/AudioWorkInterval.h>
  #include <mach/mach_time.h>
@@ -61,7 +65,26 @@ namespace tracktion::inline graph {
         const int maxPriority = sched_get_priority_max (policy);
 
         param.sched_priority = ((maxPriority - minPriority) * priority) / 10 + minPriority;
-        return pthread_setschedparam ((pthread_t) handle, policy, &param) == 0;
+
+        if (pthread_setschedparam ((pthread_t) handle, policy, &param) == 0)
+            return true;
+
+       #ifdef __linux__
+        // Without CAP_SYS_NICE, Linux only allows real-time priorities up to
+        // RLIMIT_RTPRIO (often 95 for an audio group), so asking for 99 fails and
+        // leaves the thread at SCHED_OTHER. Use the highest one allowed instead.
+        if (rlimit limit; policy != SCHED_OTHER
+                           && getrlimit (RLIMIT_RTPRIO, &limit) == 0
+                           && limit.rlim_cur != RLIM_INFINITY
+                           && (int) limit.rlim_cur >= minPriority
+                           && (int) limit.rlim_cur < param.sched_priority)
+        {
+            param.sched_priority = (int) limit.rlim_cur;
+            return pthread_setschedparam ((pthread_t) handle, policy, &param) == 0;
+        }
+       #endif
+
+        return false;
     }
 #endif
 
