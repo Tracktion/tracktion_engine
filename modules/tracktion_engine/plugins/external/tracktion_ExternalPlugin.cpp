@@ -754,27 +754,31 @@ void ExternalPlugin::forceFullReinitialise()
         t->refreshCurrentAutoParam();
 }
 
-void ExternalPlugin::recreatePluginInstance()
-{
-    TRACKTION_ASSERT_MESSAGE_THREAD
-
-    // Detach the playback context first, so nothing on the audio thread can be
-    // using the old instance or its parameters while they're deleted
-    const Edit::ScopedRenderStatus srs (edit, true);
-
-    flushPluginStateToValueTree();
-    deletePluginInstance();
-    forceFullReinitialise();
-}
-
 void ExternalPlugin::updateDebugName()
 {
-    debugName = desc.name + " (" + desc.pluginFormatName + ")";
+    // N.B. This is read on the audio thread so don't touch it unless it's different
+    if (auto newName = desc.name + " (" + desc.pluginFormatName + ")"; debugName != newName)
+        debugName = newName;
+}
+
+static std::optional<ReplaceableParameterList> findReplaceableParameters (juce::AudioPluginInstance& pi,
+                                                                          const std::vector<ReplaceableParameter::Ptr>& current)
+{
+    if (auto source = dynamic_cast<ReplaceableParameterSource*> (&pi))
+        return source->getReplaceableParameters (current);
+
+    return getCmajorPatchParameters (pi, current);
 }
 
 void ExternalPlugin::buildParameterList()
 {
     CRASH_TRACER_PLUGIN (getDebugName());
+    std::vector<ReplaceableParameter::Ptr> currentReplaceableParams;
+
+    if (usesReplaceableParameters)
+        for (auto p : autoParamForParamNumbers)
+            currentReplaceableParams.push_back (p->getReplaceableParameter());
+
     autoParamForParamNumbers.clear();
     clearParameterList();
     std::unordered_map<std::string, int> alreadyUsedParamNames;
@@ -784,6 +788,13 @@ void ExternalPlugin::buildParameterList()
 
     if (auto pi = getAudioPluginInstance())
     {
+        if (auto list = findReplaceableParameters (*pi, currentReplaceableParams))
+        {
+            addReplaceableParameters (*list);
+            buildParameterTree();
+            return;
+        }
+
         auto& parameters = pi->getParameters();
         jassert (parameters.size() < 80000);
         const auto maxAutoParams = std::min (80000, parameters.size());
@@ -816,17 +827,7 @@ void ExternalPlugin::buildParameterList()
                 // Just use the index for the ID for now until this has been added to JUCE
                 auto parameterID = juce::String (i);
 
-                if (isCmajorPatchPluginFormat (desc))
-                {
-                    // Cmajor patches are new, so no existing automation is keyed on the
-                    // index — use the plugin's own (HostedAudioProcessorParameter) id for
-                    // stability. Don't broaden this to other formats: VST3/AU/LV2 return
-                    // their native ids from getParameterID(), and switching them off the
-                    // historical index id would orphan automation in existing edits.
-                    if (auto hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (parameter))
-                        parameterID = hosted->getParameterID();
-                }
-                else if (auto paramWithID = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
+                if (auto paramWithID = dynamic_cast<juce::AudioProcessorParameterWithID*> (parameter))
                 {
                     parameterID = paramWithID->paramID;
                 }
@@ -849,6 +850,53 @@ void ExternalPlugin::buildParameterList()
 
     restoreChangedParametersFromState();
     buildParameterTree();
+}
+
+void ExternalPlugin::addReplaceableParameters (const ReplaceableParameterList& list)
+{
+    usesReplaceableParameters = true;
+
+    const bool shouldKeepValues = list.stateID == lastInstanceStateID;
+    std::unordered_map<std::string, int> numUsesOfName;
+
+    for (auto& parameter : list.parameters)
+    {
+        const auto index = autoParamForParamNumbers.size();
+        const auto parameterID = parameter->getParameterID();
+        auto name = parameter->getName (1024);
+
+        if (name.isEmpty())
+            name = "Unnamed";
+        else if (auto count = ++numUsesOfName[name.toStdString()]; count > 1)
+            name << " (" << count << ")";
+
+        ExternalAutomatableParameter* p = nullptr;
+
+        for (auto existing : replaceableParameters)
+            if (existing->paramID == parameterID)
+                p = existing;
+
+        if (p != nullptr)
+        {
+            p->replaceParameter (parameter, index, shouldKeepValues);
+        }
+        else
+        {
+            p = new ExternalAutomatableParameter (parameterID, name, *this, index, { 0.0f, 1.0f }, parameter);
+            replaceableParameters.add (p);
+            p->valueChangedByPlugin();
+        }
+
+        p->setDisplayName (name);
+        addAutomatableParameter (*p);
+        autoParamForParamNumbers.add (p);
+    }
+
+    if (! shouldKeepValues)
+        restoreChangedParametersFromState();
+
+    if (list.isComplete)
+        lastInstanceStateID = list.stateID;
 }
 
 void ExternalPlugin::refreshParameterValues()
@@ -985,6 +1033,7 @@ void ExternalPlugin::processingChanged()
     {
         clearParameterList();
         autoParamForParamNumbers.clear();
+        replaceableParameters.clear();
         getParameterTree().clear();
 
         deletePluginInstance();
@@ -1409,6 +1458,10 @@ void ExternalPlugin::applyToBuffer (const PluginRenderContext& fc)
 
     const juce::ScopedLock sl (processMutex);
     auto pi = getAudioPluginInstance();
+
+    // These plugins suspend processing to swap what they're running, so hold the lock which that
+    // takes to make sure it can't be deleted during this block. N.B. processMutex is re-entrant
+    const juce::ScopedLock callbackLock (usesReplaceableParameters ? pi->getCallbackLock() : processMutex);
 
     if (playhead != nullptr)
         playhead->setCurrentContext (&fc);
@@ -1927,6 +1980,7 @@ void ExternalPlugin::completePluginInstanceCreation (std::unique_ptr<juce::Audio
     loadedInstance = LoadedInstance::create (*this, std::move (newInstance));
     hasLoadedInstance = true;
     isAsyncInitialising = false;
+    lastInstanceStateID = 0;
 
     auto pi = getAudioPluginInstance();
 

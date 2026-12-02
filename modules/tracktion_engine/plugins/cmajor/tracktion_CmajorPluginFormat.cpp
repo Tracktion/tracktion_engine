@@ -53,27 +53,125 @@ cmaj::CacheDatabaseInterface::Ptr createCompilerCache (tracktion::Engine& engine
     return {};
 }
 
-/** Returns true if a rebuilt patch has parameter endpoints that differ from the
-    hosted parameters the plugin was created with.
+//==============================================================================
+/** Uses one of a patch's own parameters, rather than the hosted ones created by
+    SinglePatchJITPlugin, as those can't be added to when the patch is rebuilt.
+
+    N.B. The patch parameter only has a weak reference to the renderer it's for, so using
+    one that has been replaced is safe but does nothing.
 */
-static bool hasParameterSetChanged (cmaj::plugin::SinglePatchJITPlugin& plugin)
+class CmajorPatchParameter  : public ReplaceableParameter
 {
-    std::set<juce::String> endpointIDs, hostedIDs;
+public:
+    CmajorPatchParameter (cmaj::PatchParameterPtr p)
+        : patchParam (std::move (p))
+    {
+        // N.B. There's only one of each callback so this takes them from the hosted parameter
+        patchParam->valueChanged = [this] (float v)     { sendValueChangedMessageToListeners (patchParam->properties.convertTo0to1 (v)); };
+        patchParam->gestureStart = [this]               { sendGestureChange (true); };
+        patchParam->gestureEnd   = [this]               { sendGestureChange (false); };
+    }
 
-    for (auto& p : plugin.patch->getParameterList())
-        endpointIDs.insert (juce::String (p->properties.endpointID));
+    ~CmajorPatchParameter() override
+    {
+        patchParam->valueChanged = {};
+        patchParam->gestureStart = {};
+        patchParam->gestureEnd = {};
+    }
 
-    // While a new build is being swapped in, the patch reports an empty list
-    if (endpointIDs.empty())
-        return false;
+    float convertValueFrom (const ReplaceableParameter& previous, float normalisedValue) const override
+    {
+        auto& newProps = patchParam->properties;
+        auto& oldProps = static_cast<const CmajorPatchParameter&> (previous).patchParam->properties;
 
-    for (auto p : plugin.getParameters())
-        if (auto hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (p))
-            hostedIDs.insert (hosted->getParameterID());
+        if (newProps.minValue == oldProps.minValue && newProps.maxValue == oldProps.maxValue)
+            return normalisedValue;
 
-    return endpointIDs != hostedIDs;
+        return newProps.convertTo0to1 (oldProps.convertFrom0to1 (normalisedValue));
+    }
+
+    juce::String getParameterID() const override                { return juce::String (patchParam->properties.endpointID); }
+    juce::String getName (int maxLength) const override         { return juce::String (patchParam->properties.name).substring (0, maxLength); }
+    juce::String getLabel() const override                      { return juce::String (patchParam->properties.unit); }
+    bool isDiscrete() const override                            { return patchParam->properties.discrete; }
+    bool isBoolean() const override                             { return patchParam->properties.boolean; }
+    float getDefaultValue() const override                      { return patchParam->properties.convertTo0to1 (patchParam->properties.defaultValue); }
+    float getValue() const override                             { return patchParam->properties.convertTo0to1 (patchParam->currentValue); }
+    void setValue (float newValue) override                     { patchParam->setValue (patchParam->properties.convertFrom0to1 (newValue), false, -1, 0); }
+
+    juce::String getText (float value, int maxLength) const override
+    {
+        juce::String text (patchParam->properties.getValueAsString (patchParam->properties.convertFrom0to1 (value)));
+        return maxLength > 0 ? text.substring (0, maxLength) : text;
+    }
+
+    float getValueForText (const juce::String& text) const override
+    {
+        auto value = patchParam->properties.getStringAsValue (text.toStdString());
+        return patchParam->properties.convertTo0to1 (value.value_or (patchParam->properties.defaultValue));
+    }
+
+    int getNumSteps() const override
+    {
+        if (auto numOptions = patchParam->properties.getNumDiscreteOptions())
+            return static_cast<int> (numOptions);
+
+        return juce::AudioProcessor::getDefaultNumParameterSteps();
+    }
+
+    const cmaj::PatchParameterPtr patchParam;
+
+private:
+    void sendGestureChange (bool isStarting)
+    {
+        if (gestureChanged)
+            gestureChanged (isStarting);
+    }
+};
+
+/** Returns the hash of the last state a patch plugin was given. */
+static uint64_t getLastLoadedStateHash (const cmaj::plugin::SinglePatchJITPlugin& plugin)
+{
+    struct Accessor  : public cmaj::plugin::SinglePatchJITPlugin
+    {
+        static uint64_t get (const cmaj::plugin::SinglePatchJITPlugin& p)   { return p.*(&Accessor::lastLoadedStateHash); }
+    };
+
+    return Accessor::get (plugin);
 }
 
+std::optional<ReplaceableParameterList> getCmajorPatchParameters (juce::AudioPluginInstance& pi,
+                                                                  const std::vector<ReplaceableParameter::Ptr>& current)
+{
+    auto plugin = dynamic_cast<cmaj::plugin::SinglePatchJITPlugin*> (&pi);
+
+    if (plugin == nullptr)
+        return {};
+
+    ReplaceableParameterList list;
+    list.isComplete = plugin->patch->isPlayable();
+    list.stateID = getLastLoadedStateHash (*plugin);
+
+    for (auto& patchParam : plugin->patch->getParameterList())
+    {
+        if (! patchParam->properties.automatable)
+            continue;
+
+        auto existing = std::find_if (current.begin(), current.end(),
+                                      [&] (auto& p) { return static_cast<CmajorPatchParameter&> (*p).patchParam == patchParam; });
+
+        list.parameters.push_back (existing != current.end() ? *existing
+                                                             : std::make_shared<CmajorPatchParameter> (patchParam));
+    }
+
+    // A patch that has failed to build has no parameters but they'll be back when it's fixed
+    if (list.parameters.empty() && ! list.isComplete)
+        list.parameters = current;
+
+    return list;
+}
+
+//==============================================================================
 std::unique_ptr<juce::AudioPluginFormat> createCmajorPatchPluginFormat (tracktion::Engine& engine)
 {
     TRACKTION_LOG ("Cmajor plugin format enabled");
@@ -82,6 +180,10 @@ std::unique_ptr<juce::AudioPluginFormat> createCmajorPatchPluginFormat (tracktio
 
     auto onPatchChange = [&engine] (cmaj::plugin::SinglePatchJITPlugin& plugin)
     {
+        // This is also called with nothing loaded, just before a new build is swapped in
+        if (! plugin.patch->isLoaded())
+            return;
+
         for (auto& edit : engine.getActiveEdits().getEdits())
         {
             if (auto p = edit->getPluginCache().getPluginFor (plugin))
@@ -90,23 +192,13 @@ std::unique_ptr<juce::AudioPluginFormat> createCmajorPatchPluginFormat (tracktio
                 {
                     if (auto ex = dynamic_cast<ExternalPlugin*> (p.get()))
                     {
+                        // N.B. The patch is already suspended whilst it swaps in a new build and
+                        // will resume itself once that's ready so it must be left as it was found
+                        const bool wasSuspended = plugin.isSuspended();
                         plugin.suspendProcessing (true);
                         plugin.fillInPluginDescription (ex->desc);
-
-                        // A fixed patch's hosted parameters can't be added to or removed
-                        // after it's created, so if the rebuild changed the set, the
-                        // instance has to be re-created for the host to see the new set.
-                        // That deletes this plugin, so it can't happen in its own callback.
-                        if (hasParameterSetChanged (plugin))
-                            juce::MessageManager::callAsync ([ref = makeSafeRef (*ex)]
-                                                             {
-                                                                 if (ref != nullptr)
-                                                                     ref->recreatePluginInstance();
-                                                             });
-                        else
-                            ex->forceFullReinitialise();
-
-                        plugin.suspendProcessing (false);
+                        ex->forceFullReinitialise();
+                        plugin.suspendProcessing (wasSuspended);
                     }
                     else
                     {
@@ -139,6 +231,7 @@ juce::String getCmajorPatchCompileError (Plugin& p)
 //==============================================================================
 std::string getCmajorVersion() { return {}; }
 juce::String getCmajorPatchCompileError (Plugin&) { return {}; }
+std::optional<ReplaceableParameterList> getCmajorPatchParameters (juce::AudioPluginInstance&, const std::vector<ReplaceableParameter::Ptr>&) { return {}; }
 std::unique_ptr<juce::AudioPluginFormat> createCmajorPatchPluginFormat (tracktion::Engine&)  { return {}; }
 
 #endif

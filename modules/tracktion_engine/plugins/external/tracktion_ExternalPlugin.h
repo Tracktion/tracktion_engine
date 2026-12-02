@@ -47,13 +47,6 @@ public:
     void initialiseFully() override;
     void forceFullReinitialise();
 
-    /** Deletes the plugin instance and creates a new one, keeping its state.
-        Use this when the instance's parameter list has changed in a way it can't
-        publish itself, e.g. a rebuilt Cmajor patch that gained or lost endpoints.
-        Playback is detached for the duration, so this causes a short dropout.
-    */
-    void recreatePluginInstance();
-
     /// Returns an error message if the plugin failed to load
     juce::String getLoadError();
 
@@ -246,6 +239,12 @@ private:
 
     juce::Array<ExternalAutomatableParameter*> autoParamForParamNumbers;
 
+    // For plugins that replace their parameters, this holds one for every ID the instance has had,
+    // so if an ID is removed and comes back, anything still using its parameter works again
+    juce::ReferenceCountedArray<ExternalAutomatableParameter> replaceableParameters;
+    std::atomic<bool> usesReplaceableParameters { false };
+    uint64_t lastInstanceStateID = 0;
+
     //==============================================================================
     void startPluginInstanceCreation (const juce::PluginDescription&);
     void completePluginInstanceCreation (std::unique_ptr<juce::AudioPluginInstance>);
@@ -258,6 +257,7 @@ private:
     //==============================================================================
     void doFullInitialisation();
     void buildParameterList();
+    void addReplaceableParameters (const ReplaceableParameterList&);
     void refreshParameterValues();
     void updateDebugName();
     void processPluginBlock (juce::AudioPluginInstance&, const PluginRenderContext&, bool processedBypass);

@@ -400,6 +400,7 @@ namespace tracktion::inline engine
     class WaveInputRecordingThread;
     class ProjectManager;
     class ExternalAutomatableParameter;
+    struct ReplaceableParameterList;
     class PitchShiftPlugin;
     struct PluginUnloadInhibitor;
     class ChordClip;
