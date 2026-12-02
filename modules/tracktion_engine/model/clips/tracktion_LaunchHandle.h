@@ -124,6 +124,54 @@ public:
     */
     std::optional<BeatRange> getLastPlayedRange() const;
 
+    //==============================================================================
+    /** A change of play state, at the exact beat the audio thread made it. */
+    struct Event
+    {
+        enum class Type : char
+        {
+            started,    /**< Started playing. A relaunch or repeat is a stop and then a start. */
+            stopped     /**< Stopped playing. */
+        };
+
+        Type type;
+        BeatPosition editBeat;          /**< The Edit beat it happened on. */
+        MonotonicBeat monotonicBeat;    /**< The monotonic beat it happened on. */
+
+        /** For a start, the monotonic beat its playback is in phase with. This is
+            monotonicBeat unless it carried on from another handle (a legato launch)
+            or was first seen after its launch position.
+            For a stop, the monotonic beat it started playing from.
+        */
+        MonotonicBeat playStart;
+    };
+
+    /** The number of events kept for readEvents(). */
+    static constexpr std::uint64_t maxNumEvents = 8;
+
+    /** Returns the sequence number the next event will have. Pass it to
+        readEvents() to read only the events that happen from now on.
+        Like readEvents(), this starts keeping events if nothing has asked yet.
+    */
+    std::uint64_t getNextEventSequence();
+
+    /** Calls a function with each event from a sequence number on, oldest first,
+        and moves the sequence number on past them, ready for the next call.
+        This never blocks the audio thread and keeps no record of its callers, so
+        any number of them can read, each with its own sequence number, on any
+        thread except the audio thread.
+
+        Events are only kept once something has called this or getNextEventSequence(),
+        so handles that nothing reads cost nothing. If it was already playing then,
+        the first block after that adds a start event for the play it's in the middle
+        of, with that play's start beats, so the first read doesn't miss it.
+
+        @returns false if events were missed because more than maxNumEvents happened
+                 since the last read. The missed events are always before the first
+                 one this call reads. The current state getters say where it is now.
+    */
+    bool readEvents (std::uint64_t& nextSequence, const std::function<void (const Event&)>&);
+
 private:
     //==============================================================================
     // audio-write, message-read
@@ -168,8 +216,42 @@ private:
     // audio-write/read, message-read/write
     std::atomic<double> nudgeBeats { 0.0 };
 
+    //==============================================================================
+    // audio-write, any-read
+    struct EventSlot
+    {
+        std::uint64_t sequence = 0;
+        Event event {};
+    };
+
+    static_assert (std::is_trivially_copyable_v<EventSlot>);
+
+    struct EventHistory
+    {
+        std::array<crill::seqlock_object<EventSlot>, (size_t) maxNumEvents> slots;
+        std::atomic<std::uint64_t> numEventsWritten { 0 };
+        bool hasStartedPlay = false;    // audio-only
+    };
+
+    // Owns a pointer that can be set atomically, which a unique_ptr can't be
+    struct AtomicOwner
+    {
+        AtomicOwner() = default;
+        AtomicOwner (const AtomicOwner&) = delete;
+        ~AtomicOwner()  { delete pointer.load(); }
+
+        std::atomic<EventHistory*> pointer { nullptr };
+    };
+
+    // Created by the first reader and kept until the handle is deleted
+    AtomicOwner eventHistory;
+
+    EventHistory& getOrCreateEventHistory();
+    static void pushEvent (EventHistory*, Event);
+
     static std::optional<BeatRange> getPlayedRange (const std::optional<CurrentState>&);
-    static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&);
+    static std::optional<BeatRange> getMonotonicLengthPlayedRange (const std::optional<CurrentState>&,
+                                                                   BeatDuration playedThisBlock = {});
 };
 
 } // namespace tracktion::inline engine
