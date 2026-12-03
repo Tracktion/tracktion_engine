@@ -99,7 +99,9 @@ public:
     /** Returns the looped playback range. */
     juce::Range<int64_t> getLoopRange() const noexcept;
 
-    /** Sets a playback range and whether to loop or not. */
+    /** Sets a playback range and whether to loop or not.
+        Looping is only enabled if the range is non-empty.
+    */
     void setLoopRange (bool loop, juce::Range<int64_t> loopRange, bool updatePosition = true);
 
     /** Puts the play head in to roll in to loop mode.
@@ -135,7 +137,9 @@ public:
     /** Converts a reference sample range to a timeline range as if there was no looping set. */
     juce::Range<int64_t> referenceSampleRangeToSourceRangeUnlooped (juce::Range<int64_t> sourceReferenceSampleRange) const;
 
-    /** Converts a linear timeline position to a position wrapped in the loop. */
+    /** Converts a linear timeline position to a position wrapped in the loop.
+        If the loop range is empty the position is returned unchanged.
+    */
     static int64_t linearPositionToLoopPosition (int64_t position, juce::Range<int64_t> loopRange);
 
     //==============================================================================
@@ -258,11 +262,25 @@ inline juce::Range<int64_t> PlayHead::getLoopRange() const noexcept { return tim
 
 inline void PlayHead::setLoopRange (bool loop, juce::Range<int64_t> loopRange, bool updatePosition)
 {
-    if (looping != loop || (loop && loopRange != getLoopRange()))
+    // There's nothing to wrap positions into with an empty range so don't loop over one
+    const bool shouldLoop = loop && ! loopRange.isEmpty();
+
+    if (looping != shouldLoop || (loop && loopRange != getLoopRange()))
     {
         auto lastPos = getPosition();
-        looping = loop;
-        timelinePlayRange.store (loopRange);
+
+        // The flag and range are read separately on the audio thread so order the stores
+        // to keep a reader from seeing looping enabled along with a range that's empty
+        if (shouldLoop)
+        {
+            timelinePlayRange.store (loopRange);
+            looping = true;
+        }
+        else
+        {
+            looping = false;
+            timelinePlayRange.store (loopRange);
+        }
 
         if (updatePosition)
             setPosition (lastPos);
@@ -336,6 +354,11 @@ inline juce::Range<int64_t> PlayHead::referenceSampleRangeToSourceRangeUnlooped 
 
 inline int64_t PlayHead::linearPositionToLoopPosition (int64_t position, juce::Range<int64_t> loopRange)
 {
+    // The looping flag and range are separate atomics so a reader can still pair the
+    // flag with an empty range while the loop is being turned off
+    if (loopRange.isEmpty())
+        return position;
+
     const auto loopStart = loopRange.getStart();
     return loopStart + juce::negativeAwareModulo ((position - loopStart), loopRange.getLength());
 }
