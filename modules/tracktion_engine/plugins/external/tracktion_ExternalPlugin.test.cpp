@@ -82,6 +82,194 @@ public:
 };
 
 //==============================================================================
+/** A plugin which replaces its parameters and what it's running when it's rebuilt, in the same
+    way as a Cmajor patch, recording if anything is still in use when it's replaced.
+*/
+class ReplaceableParameterTestPlugin  : public SidechainTestPlugin,
+                                        public ReplaceableParameterSource
+{
+public:
+    /** What the plugin is "running". This is kept after being replaced so misuse can be recorded. */
+    struct Build
+    {
+        std::atomic<int> numUsers { 0 };
+        std::atomic<bool> isReplaced { false };
+
+        void use (std::atomic<int>& misuseCounter)
+        {
+            // Replacing happens on the message thread so using an old build there is safe
+            if (juce::MessageManager::existsAndIsCurrentThread())
+                return;
+
+            ++numUsers;
+
+            if (isReplaced)
+                ++misuseCounter;
+
+            for (int i = 0; i < 200; ++i)
+                core::pause();
+
+            if (isReplaced)
+                ++misuseCounter;
+
+            --numUsers;
+        }
+    };
+
+    struct Param  : public ReplaceableParameter
+    {
+        Param (ReplaceableParameterTestPlugin& p, juce::String paramID, float defaultValue, float max)
+            : owner (p), build (*p.build.load()), pid (std::move (paramID)), value (defaultValue), maxValue (max)
+        {}
+
+        float convertValueFrom (const ReplaceableParameter& previous, float v) const override
+        {
+            return juce::jlimit (0.0f, 1.0f, v * static_cast<const Param&> (previous).maxValue / maxValue);
+        }
+
+        juce::String getParameterID() const override        { return pid; }
+        juce::String getName (int) const override           { return pid; }
+        juce::String getLabel() const override              { return {}; }
+        float getDefaultValue() const override              { return 0.0f; }
+        float getValue() const override                     { return value; }
+        float getValueForText (const juce::String& t) const override    { return t.getFloatValue(); }
+
+        void setValue (float v) override
+        {
+            build.use (owner.numMisuses);
+
+            if (! juce::MessageManager::existsAndIsCurrentThread())
+                ++owner.numValuesFromAudioThread;
+
+            value = v;
+        }
+
+        /** Changes the value as if from the plugin's own UI. */
+        void setFromPluginUI (float v)
+        {
+            value = v;
+            sendValueChangedMessageToListeners (v);
+        }
+
+        ReplaceableParameterTestPlugin& owner;
+        Build& build;
+        const juce::String pid;
+        std::atomic<float> value;
+        const float maxValue;
+    };
+
+    struct Spec
+    {
+        juce::String id;
+        float value = 0.0f, maxValue = 1.0f;
+    };
+
+    ReplaceableParameterTestPlugin()
+    {
+        rebuild ({ { "a" }, { "b" } });
+        finishRebuild();
+    }
+
+    /** Swaps in a new build, suspending whilst it's swapped. N.B. no specs is a failed build. */
+    void rebuild (const std::vector<Spec>& specs)
+    {
+        suspendProcessing (true);
+
+        if (auto oldBuild = build.load())
+        {
+            oldBuild->isReplaced = true;
+
+            if (oldBuild->numUsers > 0)
+                ++numMisuses;
+        }
+
+        builds.push_back (std::make_unique<Build>());
+        build = builds.back().get();
+        params.clear();
+
+        for (auto& spec : specs)
+            params.push_back (std::make_shared<Param> (*this, spec.id, spec.value, spec.maxValue));
+    }
+
+    void finishRebuild()    { suspendProcessing (false); }
+
+    ReplaceableParameterList getReplaceableParameters (const std::vector<ReplaceableParameter::Ptr>& current) override
+    {
+        if (params.empty())
+            return { current, false, stateID };
+
+        return { { params.begin(), params.end() }, true, stateID };
+    }
+
+    using juce::AudioProcessor::processBlock;
+
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override
+    {
+        if (! isSuspended())
+            build.load()->use (numMisuses);
+    }
+
+    Param* getParam (const juce::String& paramID) const
+    {
+        for (auto& p : params)
+            if (p->pid == paramID)
+                return p.get();
+
+        return {};
+    }
+
+    uint64_t stateID = 0;
+    std::atomic<int> numMisuses { 0 }, numValuesFromAudioThread { 0 };
+
+private:
+    std::vector<std::unique_ptr<Build>> builds;
+    std::atomic<Build*> build { nullptr };
+    std::vector<std::shared_ptr<Param>> params;
+};
+
+/** Holds an Edit with an ExternalPlugin using a ReplaceableParameterTestPlugin. */
+struct ReplaceableParameterTestContext
+{
+    ReplaceableParameterTestContext()
+    {
+        pluginManager.createPluginInstance = [] (const juce::PluginDescription&, double, int, juce::String&) -> std::unique_ptr<juce::AudioPluginInstance>
+                                             {
+                                                 return std::make_unique<ReplaceableParameterTestPlugin>();
+                                             };
+        pluginManager.knownPluginList.addType (desc);
+        plugin = dynamic_cast<ExternalPlugin*> (getAudioTracks (*edit)[0]->pluginList.insertPlugin (ExternalPlugin::create (engine, desc), 0).get());
+
+        if (plugin != nullptr)
+            instance = dynamic_cast<ReplaceableParameterTestPlugin*> (plugin->getAudioPluginInstance());
+    }
+
+    ~ReplaceableParameterTestContext()
+    {
+        plugin = nullptr;
+        edit.reset();
+        pluginManager.knownPluginList.removeType (desc);
+        pluginManager.createPluginInstance = previousCallback;
+    }
+
+    void rebuild (const std::vector<ReplaceableParameterTestPlugin::Spec>& specs)
+    {
+        instance->rebuild (specs);
+        plugin->forceFullReinitialise();
+        instance->finishRebuild();
+    }
+
+    AutomatableParameter::Ptr getParam (const juce::String& paramID) const     { return plugin->getAutomatableParameterByID (paramID); }
+
+    Engine& engine { *Engine::getEngines()[0] };
+    PluginManager& pluginManager { engine.getPluginManager() };
+    decltype (PluginManager::createPluginInstance) previousCallback { pluginManager.createPluginInstance };
+    juce::PluginDescription desc { SidechainTestPlugin().getPluginDescription() };
+    std::unique_ptr<Edit> edit { test_utilities::createTestEdit (engine) };
+    juce::ReferenceCountedObjectPtr<ExternalPlugin> plugin;
+    ReplaceableParameterTestPlugin* instance = nullptr;
+};
+
+//==============================================================================
 TEST_SUITE ("tracktion_engine")
 {
     TEST_CASE ("ExternalPlugin: sidechain does not inflate track channels")
@@ -557,6 +745,196 @@ TEST_SUITE ("tracktion_engine")
         CHECK (behaviourPtr->idAskedAbout == "stale-id");
         CHECK (externalPlugin->desc.fileOrIdentifier == "resolved-in-edit");
         CHECK (externalPlugin->getAudioPluginInstance() != nullptr);
+    }
+
+    TEST_CASE ("ExternalPlugin: replaced parameters are re-used if their ID is unchanged")
+    {
+        ReplaceableParameterTestContext c;
+        REQUIRE (c.instance != nullptr);
+
+        auto a = c.getParam ("a"), b = c.getParam ("b");
+        REQUIRE (a != nullptr);
+        REQUIRE (b != nullptr);
+
+        a->setParameter (0.25f, juce::sendNotification);
+        CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.25f);
+
+        b->getCurve().addPoint (0_tp, 0.5f, 0.0f, nullptr);
+        b->getCurve().addPoint (1_tp, 1.0f, 0.0f, nullptr);
+        c.plugin->updateStreamIterators();
+        CHECK (c.plugin->isActiveParameter (*b));
+
+        c.plugin->state.setProperty (IDs::quickParamName, "a", nullptr);
+        CHECK (c.plugin->getQuickControlParameter() == a);
+
+        SUBCASE ("Adding and reordering")
+        {
+            c.rebuild ({ { "new", 0.7f }, { "b" }, { "a" } });
+
+            CHECK (c.getParam ("a") == a);
+            CHECK (c.getParam ("b") == b);
+            REQUIRE (c.getParam ("new") != nullptr);
+            CHECK_EQ (c.getParam ("new")->getCurrentValue(), 0.7f);
+
+            // The host's value is kept and is used by the new parameter
+            CHECK_EQ (a->getCurrentValue(), 0.25f);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.25f);
+
+            // The parameter works in both directions and so does its automation
+            a->setParameter (0.4f, juce::sendNotification);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.4f);
+
+            CHECK (c.plugin->isActiveParameter (*b));
+            c.plugin->updateParameterStreams (1_tp);
+            CHECK_EQ (c.instance->getParam ("b")->getValue(), doctest::Approx (1.0f));
+
+            // The order is the plugin's
+            auto flattened = c.plugin->getFlattenedParameterTree();
+            REQUIRE_EQ (flattened.size(), 5); // including dry/wet
+            CHECK_EQ (flattened[2]->paramID, "new");
+            CHECK (flattened[3] == b.get());
+            CHECK (flattened[4] == a.get());
+        }
+
+        SUBCASE ("Removing and bringing back")
+        {
+            c.rebuild ({ { "a" } });
+            CHECK (c.getParam ("b") == nullptr);
+            CHECK (! c.plugin->isActiveParameter (*b));
+
+            // Anything still holding the removed parameter can use it safely
+            b->setParameter (0.3f, juce::sendNotification);
+            CHECK_EQ (b->getCurrentValue(), 0.3f);
+
+            c.rebuild ({ { "a" }, { "b" } });
+            CHECK (c.getParam ("b") == b);
+            CHECK (c.plugin->isActiveParameter (*b));
+            c.plugin->updateParameterStreams (1_tp);
+            CHECK_EQ (c.instance->getParam ("b")->getValue(), doctest::Approx (1.0f));
+        }
+
+        SUBCASE ("A failed build keeps the parameters")
+        {
+            c.rebuild ({ { "a" } });
+            c.rebuild ({});
+            CHECK (c.getParam ("a") == a);
+            CHECK (c.getParam ("b") == nullptr); // i.e. not those from before the last build
+
+            a->setParameter (0.6f, juce::sendNotification);
+            c.rebuild ({ { "a" }, { "b" } });
+            CHECK (c.getParam ("a") == a);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.6f);
+        }
+
+        SUBCASE ("A change of range keeps the real value")
+        {
+            c.rebuild ({ { "a", 0.0f, 2.0f } });
+            CHECK_EQ (a->getCurrentValue(), 0.125f);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.125f);
+        }
+
+        SUBCASE ("Loading a state uses the plugin's values")
+        {
+            c.instance->stateID = 1;
+            c.rebuild ({ { "a", 0.9f }, { "b" } });
+            CHECK (c.getParam ("a") == a);
+            CHECK_EQ (a->getCurrentValue(), 0.9f);
+
+            // But the next rebuild without a new state doesn't
+            c.rebuild ({ { "a", 0.1f }, { "b" } });
+            CHECK_EQ (a->getCurrentValue(), 0.9f);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.9f);
+        }
+
+        SUBCASE ("A change from the plugin's UI just before a rebuild isn't lost")
+        {
+            c.instance->getParam ("a")->setFromPluginUI (0.8f);
+            c.rebuild ({ { "a" }, { "b" } });
+            CHECK_EQ (a->getCurrentValue(), 0.8f);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), 0.8f);
+        }
+
+        SUBCASE ("Modified parameters keep their base value")
+        {
+            auto macro = c.plugin->getMacroParameterListForWriting().createMacroParameter();
+            a->addModifier (*macro, 0.5f);
+            macro->setParameter (1.0f, juce::sendNotification);
+            c.plugin->updateParameterStreams (0_tp);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), doctest::Approx (0.75f));
+
+            c.rebuild ({ { "a" }, { "b" } });
+            CHECK_EQ (a->getCurrentExplicitValue(), 0.25f);
+            CHECK_EQ (c.instance->getParam ("a")->getValue(), doctest::Approx (0.75f));
+        }
+    }
+
+    TEST_CASE ("ExternalPlugin: automation sent whilst parameters are being replaced isn't lost")
+    {
+        ReplaceableParameterTestContext c;
+        REQUIRE (c.instance != nullptr);
+
+        auto a = c.getParam ("a");
+        a->getCurve().addPoint (0_tp, 0.5f, 0.0f, nullptr);
+        a->getCurve().addPoint (1_tp, 1.0f, 0.0f, nullptr);
+        c.plugin->updateStreamIterators();
+
+        c.instance->rebuild ({ { "a" }, { "b" } });
+        c.plugin->updateParameterStreams (1_tp); // Still has the old parameter and is suspended
+
+        c.plugin->forceFullReinitialise();
+        c.instance->finishRebuild();
+        CHECK_EQ (c.instance->getParam ("a")->getValue(), doctest::Approx (1.0f));
+    }
+
+    TEST_CASE ("ExternalPlugin: a rebuild can't replace anything the audio thread is using")
+    {
+        ReplaceableParameterTestContext c;
+        REQUIRE (c.instance != nullptr);
+
+        auto a = c.getParam ("a");
+        a->getCurve().addPoint (0_tp, 0.0f, 0.0f, nullptr);
+        a->getCurve().addPoint (1_tp, 1.0f, 0.0f, nullptr);
+        c.plugin->updateStreamIterators();
+
+        c.plugin->baseClassInitialise ({ 0_tp, 44100.0, 256 });
+
+        std::atomic<bool> shouldStop { false };
+        std::atomic<int> numBlocks { 0 };
+
+        std::thread audioThread ([&]
+        {
+            juce::AudioBuffer<float> buffer (3, 256);
+            MidiMessageArray midi;
+
+            while (! shouldStop)
+            {
+                // Alternate the time so there's always a new value to send
+                c.plugin->updateParameterStreams (numBlocks % 2 == 0 ? 0_tp : 1_tp);
+                c.plugin->applyToBuffer (PluginRenderContext (&buffer, 0, 256,
+                                                              &midi, 0.0, {}, true, false, false, true));
+                ++numBlocks;
+            }
+        });
+
+        // N.B. This doesn't use a playback context so isn't stopped by the rebuild
+        for (int i = 0; i < 500; ++i)
+        {
+            const auto blockToWaitFor = numBlocks + 2;
+
+            while (numBlocks < blockToWaitFor)
+                std::this_thread::yield();
+
+            c.rebuild (i % 2 == 0 ? std::vector<ReplaceableParameterTestPlugin::Spec> { { "a" }, { "b" }, { "c" } }
+                                  : std::vector<ReplaceableParameterTestPlugin::Spec> { { "a" }, { "b" } });
+        }
+
+        shouldStop = true;
+        audioThread.join();
+
+        CHECK_EQ (c.instance->numMisuses, 0);
+        CHECK_GT (c.instance->numValuesFromAudioThread, 0);
+        CHECK (c.getParam ("a") == a);
+        c.plugin->baseClassDeinitialise();
     }
 }
 
