@@ -76,40 +76,11 @@ public:
     bool handleIncomingMessage (juce::MidiMessage&);
 
     //==============================================================================
-    /** A function that can take notes played on this device before they're recorded or sent to tracks.
-        It's passed a note-on and returns true to take it, or false to let it carry on as normal.
-        If it takes a note-on, it's also passed the note-off that goes with it, which is always taken.
-
-        The timestamp is in seconds, in terms of juce::Time::getMillisecondCounterHiRes().
-
-        It's called on whichever thread the MIDI arrives on, usually the driver's, with a lock held.
-        So it must be quick, and it mustn't call setNoteConsumer or send any MIDI to this device.
-    */
-    using NoteConsumer = std::function<bool (const juce::MidiMessage&)>;
-
-    /** Sets the function that can take this device's notes, or clears it if this is nullptr.
-
-        Once this returns, the previous function isn't running and won't be called again, so whatever
-        it captured can be deleted. It isn't told about the notes it still held, but their note-offs
-        are still taken when they arrive, so tracks never get a note-off without its note-on.
-
-        This is for physical and virtual devices. Track devices' MIDI arrives on the audio thread so
-        they never call it, and nor do the devices of a HostedAudioDeviceInterface.
-        A device has one function at a time and this isn't saved.
-    */
-    void setNoteConsumer (NoteConsumer);
-
-    /** Records a message and sends it to tracks as if it had been played on this device.
-        It isn't offered to the NoteConsumer, so this is how to play something in place of the notes
-        that took. It also skips the device's channel and note filters and velocity override, control
-        surfaces, and any virtual devices that this device feeds.
-        The timestamp is as for NoteConsumer, or 0 for now.
-    */
-    void injectMessage (juce::MidiMessage, MPESourceID);
-
-    //==============================================================================
     void addInstance (MidiInputDeviceInstanceBase*);
     void removeInstance (MidiInputDeviceInstanceBase*);
+
+    /** @internal */
+    void sendMessageToInstance (MidiInputDeviceInstanceBase&, const juce::MidiMessage&, MPESourceID);
 
     virtual void loadProps() = 0;
 
@@ -182,17 +153,9 @@ protected:
     uint8_t keyDownVelocities[128];
     juce::SharedResourcePointer<MidiKeyChangeDispatcher> midiKeyChangeDispatcher;
 
-    juce::CriticalSection instanceLock;
+    juce::CriticalSection instanceLock;     // Held whilst sending to an instance, so only one thread does at a time
     juce::Array<MidiInputDeviceInstanceBase*> instances;
     std::unique_ptr<RetrospectiveMidiBuffer> retrospectiveBuffer;
-
-    std::mutex noteConsumerMutex;
-    NoteConsumer noteConsumer;
-    ActiveNoteList consumedNotes;           // Every note whose note-off has still to be taken
-    ActiveNoteList currentConsumerNotes;    // The ones the current noteConsumer took, so is told about
-
-    bool consumeNote (const juce::MidiMessage&);
-    void recordAndNotify (juce::MidiMessage&);
 
     void handleNoteOn (juce::MidiKeyboardState*, int midiChannel, int midiNoteNumber, float velocity) override;
     void handleNoteOff (juce::MidiKeyboardState*, int midiChannel, int midiNoteNumber, float velocity) override;
