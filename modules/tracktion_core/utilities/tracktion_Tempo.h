@@ -416,6 +416,19 @@ namespace details
         return {};
     }
 
+    inline BarsAndBeats toBarsAndBeats (const Sequence::Section& section, TimePosition time)
+    {
+        const auto beatsSinceFirstBar = ((time - section.timeOfFirstBar) * section.beatsPerSecond).inBeats();
+
+        // A bar keeps the numerator it started with, so up to the section's first barline it's the previous one's
+        const auto numerator = beatsSinceFirstBar < 0 ? section.prevNumerator : section.numerator;
+        const auto barsSinceFirstBar = std::floor (beatsSinceFirstBar / numerator);
+
+        return { section.barNumberOfFirstBar + (int) barsSinceFirstBar,
+                 BeatDuration::fromBeats (std::max (0.0, beatsSinceFirstBar - barsSinceFirstBar * numerator)),
+                 numerator };
+    }
+
     inline BarsAndBeats toBarsAndBeats (const std::vector<Sequence::Section>& sections, TimePosition time)
     {
         for (int i = (int) sections.size(); --i >= 0;)
@@ -423,18 +436,7 @@ namespace details
             auto& it = sections[(size_t) i];
 
             if (it.startTime <= time || i == 0)
-            {
-                const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
-
-                if (beatsSinceFirstBar < 0)
-                    return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                             BeatDuration::fromBeats (std::fmod (std::fmod (beatsSinceFirstBar, it.numerator) + it.numerator, it.numerator)),
-                             it.numerator };
-
-                return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                         BeatDuration::fromBeats (std::fmod (beatsSinceFirstBar, it.numerator)),
-                         it.numerator };
-            }
+                return toBarsAndBeats (it, time);
         }
 
         return { 0, {} };
@@ -602,7 +604,9 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
                 const auto& prevSection = sections[sections.size() - 1];
 
                 const auto beatsSincePreviousBarUntilStart = (time - prevSection.timeOfFirstBar) * prevSection.beatsPerSecond;
-                const auto barsSincePrevBar = (int) std::ceil (beatsSincePreviousBarUntilStart.inBeats() / prevSection.numerator - 1.0e-5);
+
+                // This is negative if the previous section's first barline hasn't been reached yet, in which case it's this one's too
+                const auto barsSincePrevBar = std::max (0, (int) std::ceil (beatsSincePreviousBarUntilStart.inBeats() / prevSection.numerator - 1.0e-5));
 
                 it.barNumberOfFirstBar = prevSection.barNumberOfFirstBar + barsSincePrevBar;
 
@@ -774,17 +778,7 @@ inline BeatPosition Sequence::Position::getBeats() const
 
 inline BarsAndBeats Sequence::Position::getBarsBeats() const
 {
-    const auto& it = sequence.sections[index];
-    const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
-
-    if (beatsSinceFirstBar < 0)
-        return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                 BeatDuration::fromBeats (std::fmod (std::fmod (beatsSinceFirstBar, it.numerator) + it.numerator, it.numerator)),
-                 it.numerator };
-
-    return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-             BeatDuration::fromBeats (std::fmod (beatsSinceFirstBar, it.numerator)),
-             it.numerator };
+    return details::toBarsAndBeats (sequence.sections[index], time);
 }
 
 inline double Sequence::Position::getTempo() const
@@ -965,17 +959,18 @@ inline double Sequence::Position::getPPQTime() const noexcept
 
 inline double Sequence::Position::getPPQTimeOfBarStart() const noexcept
 {
+    const auto& current = sequence.sections[index];
+    const auto barsBeats = getBarsBeats();
+    const auto barStartBeat = current.startBeat + current.beatsUntilFirstBar
+                               + BeatDuration::fromBeats ((barsBeats.bars - current.barNumberOfFirstBar) * barsBeats.numerator);
+
+    // The bar may have started in an earlier section, where a beat can be a different length
     for (int i = int (index) + 1; --i >= 0;)
     {
         const auto& it = sequence.sections[(size_t) i];
-        const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
 
-        if (beatsSinceFirstBar >= -it.beatsUntilFirstBar.inBeats() || i == 0)
-        {
-            const double beatNumberOfLastBarSinceFirstBar = it.numerator * std::floor (beatsSinceFirstBar / it.numerator);
-
-            return it.ppqAtStart + 4.0 * (it.beatsUntilFirstBar.inBeats() + beatNumberOfLastBarSinceFirstBar) / it.denominator;
-        }
+        if (it.startBeat <= barStartBeat || i == 0)
+            return it.ppqAtStart + 4.0 * (barStartBeat - it.startBeat).inBeats() / it.denominator;
     }
 
     return 0.0;
