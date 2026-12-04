@@ -587,9 +587,6 @@ void MidiInputDevice::sendNoteOnToMidiKeyListeners (juce::MidiMessage& message)
 {
     if (message.isNoteOn())
     {
-        if (overrideNoteVels)
-            message.setVelocity (1.0f);
-
         levelMeasurer.processMidiLevel (message.getFloatVelocity());
 
         const int noteNum = message.getNoteNumber();
@@ -1600,16 +1597,82 @@ bool MidiInputDevice::handleIncomingMessage (juce::MidiMessage& m)
     if (m.getTimeStamp() == 0 || (! engine.getEngineBehaviour().isMidiDriverUsedForIncommingMessageTiming()))
         m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
 
-    m.addToTimeStamp (adjustSecs);
-
     if (overrideNoteVels && m.isNoteOn())
         m.setVelocity (1.0f);
+
+    if (consumeNote (m))
+        return false;
+
+    recordAndNotify (m);
+    return true;
+}
+
+void MidiInputDevice::recordAndNotify (juce::MidiMessage& m)
+{
+    m.addToTimeStamp (adjustSecs);
 
     if (! retrospectiveRecordLock && retrospectiveBuffer != nullptr)
         retrospectiveBuffer->addMessage (m, adjustSecs);
 
     sendNoteOnToMidiKeyListeners (m);
+}
+
+void MidiInputDevice::setNoteConsumer (NoteConsumer newConsumer)
+{
+    // Track devices are called on the audio thread, which mustn't wait for a function
+    jassert (newConsumer == nullptr || ! isTrackDevice());
+
+    {
+        const std::scoped_lock sl (noteConsumerMutex);
+        std::swap (noteConsumer, newConsumer);
+        currentConsumerNotes.reset();
+    }
+
+    // The old function is destroyed here, outside the lock
+}
+
+bool MidiInputDevice::consumeNote (const juce::MidiMessage& m)
+{
+    if (! m.isNoteOnOrOff() || isTrackDevice())
+        return false;
+
+    const auto channel = m.getChannel(), note = m.getNoteNumber();
+    const std::scoped_lock sl (noteConsumerMutex);
+
+    if (m.isNoteOn())
+    {
+        consumedNotes.clearNote (channel, note);
+        currentConsumerNotes.clearNote (channel, note);
+
+        if (noteConsumer == nullptr || ! noteConsumer (m))
+            return false;
+
+        consumedNotes.startNote (channel, note);
+        currentConsumerNotes.startNote (channel, note);
+        return true;
+    }
+
+    if (! consumedNotes.isNoteActive (channel, note))
+        return false;
+
+    consumedNotes.clearNote (channel, note);
+
+    if (currentConsumerNotes.isNoteActive (channel, note))
+    {
+        currentConsumerNotes.clearNote (channel, note);
+        noteConsumer (m);
+    }
+
     return true;
+}
+
+void MidiInputDevice::injectMessage (juce::MidiMessage m, MPESourceID sourceID)
+{
+    if (m.getTimeStamp() == 0)
+        m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+    recordAndNotify (m);
+    sendMessageToInstances (m, sourceID);
 }
 
 void MidiInputDevice::masterTimeUpdate (double time)
