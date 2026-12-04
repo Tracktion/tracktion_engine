@@ -47,7 +47,7 @@ namespace
     }
 
     /** Checks every conversion to and from bars, between the beats as well as on them, against a bar list built
-        the simple way: a bar keeps the numerator it starts with, so a change inside one takes over at the next barline.
+        the simple way: a new time signature starts a new bar, however much of the last one was left.
         Returns the number of positions where any of them is wrong.
     */
     int countBarsAndBeatsErrors (const std::vector<tempo::TempoChange>& tempos,
@@ -55,17 +55,23 @@ namespace
     {
         struct Bar { double startBeat; int numerator; };
         constexpr double endBeat = 40.0;
-        std::vector<Bar> bars {{ 0.0, timeSigs.front().numerator }};
+        std::vector<Bar> bars;
 
-        while (bars.back().startBeat <= endBeat)
+        for (size_t i = 0; i < timeSigs.size();)
         {
-            Bar next { bars.back().startBeat + bars.back().numerator, 0 };
+            // One that's the same as the last doesn't change anything
+            auto next = i + 1;
 
-            for (auto& ts : timeSigs)
-                if (ts.startBeat.inBeats() <= next.startBeat)
-                    next.numerator = ts.numerator;
+            while (next < timeSigs.size() && timeSigs[next].numerator == timeSigs[i].numerator
+                                          && timeSigs[next].denominator == timeSigs[i].denominator)
+                ++next;
 
-            bars.push_back (next);
+            const auto end = next < timeSigs.size() ? timeSigs[next].startBeat.inBeats() : endBeat + 20.0;
+
+            for (auto b = timeSigs[i].startBeat.inBeats(); b < end; b += timeSigs[i].numerator)
+                bars.push_back ({ b, timeSigs[i].numerator });
+
+            i = next;
         }
 
         const tempo::Sequence seq (tempos, timeSigs, tempo::LengthOfOneBeat::dependsOnTimeSignature);
@@ -73,6 +79,19 @@ namespace
         auto isNear = [] (double v1, double v2) { return std::abs (v1 - v2) < 1.0e-6; };
         size_t bar = 0;
         int numErrors = 0;
+
+        // From each barline to the ones either side
+        for (size_t i = 1; bars[i].startBeat < endBeat; ++i)
+        {
+            for (int delta : { -1, 1 })
+            {
+                pos.set (BeatPosition::fromBeats (bars[i].startBeat));
+                pos.addBars (delta);
+
+                if (! isNear (pos.getBeats().inBeats(), bars[i + (size_t) delta].startBeat))
+                    ++numErrors;
+            }
+        }
 
         for (double beat = 0.125; beat < endBeat; beat += 0.25)
         {
@@ -486,7 +505,7 @@ TEST_SUITE ("tracktion_core")
         auto beat = [] (double b) { return BeatPosition::fromBeats (b); };
         const std::vector<tempo::TempoChange> constantTempo {{ beat (0), 120.0, 1.0f }};
 
-        SUBCASE ("The beats carry on counting up to the next barline")
+        SUBCASE ("A change inside a bar cuts it short")
         {
             // 4/4 to 3/4 on the third beat of the third bar
             tempo::Sequence seq (constantTempo, {{ beat (0), 4, 4, false }, { beat (10), 3, 4, false }},
@@ -494,7 +513,7 @@ TEST_SUITE ("tracktion_core")
             tempo::Sequence::Position pos (seq);
             pos.set (beat (8));
 
-            for (auto [bar, beatInBar] : { std::pair (2, 0), { 2, 1 }, { 2, 2 }, { 2, 3 }, { 3, 0 }, { 3, 1 }, { 3, 2 }, { 4, 0 } })
+            for (auto [bar, beatInBar] : { std::pair (2, 0), { 2, 1 }, { 3, 0 }, { 3, 1 }, { 3, 2 }, { 4, 0 }, { 4, 1 }, { 4, 2 }, { 5, 0 } })
             {
                 checkBarsAndBeats (pos, bar, beatInBar);
                 pos.add (BeatDuration::fromBeats (1));
@@ -514,9 +533,27 @@ TEST_SUITE ("tracktion_core")
             CHECK_EQ (countBarsAndBeatsErrors (constantTempo, {{ beat (0), 6, 8, false }, { beat (15), 2, 4, false }}), 0);
         }
 
-        SUBCASE ("A second change before the next barline")
+        SUBCASE ("The same time signature again doesn't start a bar")
         {
-            // More than a bar of the new time signature is left when the next section starts
+            // E.g. to turn triplets on
+            tempo::Sequence seq (constantTempo, {{ beat (0), 4, 4, false }, { beat (10), 4, 4, true }},
+                                 tempo::LengthOfOneBeat::dependsOnTimeSignature);
+            tempo::Sequence::Position pos (seq);
+            pos.set (beat (10));
+            checkBarsAndBeats (pos, 2, 2);
+            pos.set (beat (12));
+            checkBarsAndBeats (pos, 3, 0);
+        }
+
+        SUBCASE ("Beats past the end of a short bar carry on in to the next")
+        {
+            tempo::Sequence seq (constantTempo, {{ beat (0), 4, 4, false }, { beat (10), 3, 8, false }},
+                                 tempo::LengthOfOneBeat::dependsOnTimeSignature);
+            CHECK_EQ (seq.toBeats (tempo::BarsAndBeats { 2, BeatDuration::fromBeats (3) }).inBeats(), doctest::Approx (11.0));
+        }
+
+        SUBCASE ("Several changes close together")
+        {
             const std::vector<tempo::TimeSigChange> sixEightToTwoFour {{ beat (0), 6, 8, false }, { beat (15), 2, 4, false }};
             CHECK_EQ (countBarsAndBeatsErrors ({{ beat (0), 120.0, 1.0f }, { beat (15.5), 90.0, 1.0f }}, sixEightToTwoFour), 0);
             CHECK_EQ (countBarsAndBeatsErrors ({{ beat (0), 120.0, 1.0f }, { beat (14), 120.0, 0.5f }, { beat (20), 60.0, 1.0f }}, sixEightToTwoFour), 0);
