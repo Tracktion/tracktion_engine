@@ -3,6 +3,18 @@
 ___
 
 ### Change
+A time signature change now always starts a new bar, cutting the bar before it short if it isn't on a barline. `tempo::Sequence::Position::addBars` moves to the same beat of another bar, rather than adding the current bar's length for each one.
+
+#### Possible Issues
+In an Edit with a time signature change in the middle of a bar, the barlines and bar numbers after it can move, and so do the things that follow them: click accents, launch quantisation and the bar position plugins are given. Beats and times don't change, so clips and notes stay where they are. Time signatures that all change on barlines give the same bars as before.
+`addBars` gives a different result where it crosses a time signature change, e.g. going back a bar from the first 3/4 barline after 4/4 went back 3 beats and now goes back 4.
+
+#### Rationale
+The new time signature and length of a beat used to apply straight away, but its first barline was where the old one would have put it. The beats in between had no meaningful count, the conversions to and from bars disagreed about them, and another tempo or time signature change there could leave the bar numbers wrong for the rest of the Edit.
+
+___
+
+### Change
 Arrangement MIDI clips that play a pre-looped sequence (`MidiClip::canUseProxy()`, the default) and arrangement step clips now play it in beats rather than seconds.
 
 #### Possible Issues
