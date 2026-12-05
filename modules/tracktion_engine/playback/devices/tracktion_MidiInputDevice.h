@@ -79,6 +79,9 @@ public:
     void addInstance (MidiInputDeviceInstanceBase*);
     void removeInstance (MidiInputDeviceInstanceBase*);
 
+    /** @internal */
+    void sendMessageToInstance (MidiInputDeviceInstanceBase&, const juce::MidiMessage&, MPESourceID);
+
     virtual void loadProps() = 0;
 
     bool mergeRecordings = true;
@@ -150,7 +153,7 @@ protected:
     uint8_t keyDownVelocities[128];
     juce::SharedResourcePointer<MidiKeyChangeDispatcher> midiKeyChangeDispatcher;
 
-    juce::CriticalSection instanceLock;
+    juce::CriticalSection instanceLock;     // Held whilst sending to an instance, so only one thread does at a time
     juce::Array<MidiInputDeviceInstanceBase*> instances;
     std::unique_ptr<RetrospectiveMidiBuffer> retrospectiveBuffer;
 

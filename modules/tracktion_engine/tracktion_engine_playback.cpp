@@ -288,6 +288,7 @@ using namespace std::literals;
 #include "playback/devices/tracktion_MidiInputDevice.cpp"
 #include "playback/devices/tracktion_PhysicalMidiInputDevice.cpp"
 #include "playback/devices/tracktion_VirtualMidiInputDevice.cpp"
+#include "playback/devices/tracktion_MidiInputDevice.test.cpp"
 #include "playback/devices/tracktion_MidiOutputDevice.cpp"
 #include "playback/devices/tracktion_OutputDevice.cpp"
 #include "playback/devices/tracktion_WaveDeviceDescription.cpp"
