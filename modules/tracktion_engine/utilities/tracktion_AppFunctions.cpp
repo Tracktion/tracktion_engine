@@ -536,10 +536,14 @@ namespace AppFunctions
             }
             else
             {
-                auto nearestBeat = TimecodeSnapType::get1BeatSnapType()
-                                     .roundTimeNearest (getCurrentUIBehaviour().getEditingPosition (edit), tempoSequence);
+                // A time signature change starts a new bar, so it goes in at the nearest barline
+                auto time = getCurrentUIBehaviour().getEditingPosition (edit);
+                auto barsBeats = tempoSequence.toBarsAndBeats (time);
+                auto numerator = tempoSequence.getTimeSigAt (time).numerator.get();
+                auto bar = barsBeats.bars + (barsBeats.beats.inBeats() * 2.0 >= numerator ? 1 : 0);
+                auto nearestBar = tempoSequence.toTime (tempo::BarsAndBeats { bar, {} });
 
-                if (auto newTempo = tempoSequence.insertTimeSig (nearestBeat))
+                if (auto newTempo = tempoSequence.insertTimeSig (nearestBar))
                     sm->selectOnly (*newTempo);
                 else
                     edit.engine.getUIBehaviour().showWarningMessage (TRANS("Time signature changes must be further than 1 beat apart")+ "...");
