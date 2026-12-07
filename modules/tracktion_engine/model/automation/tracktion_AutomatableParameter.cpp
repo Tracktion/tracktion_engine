@@ -172,7 +172,8 @@ struct ModifierAutomationSource : public AutomationModifierSource
         if (deltaTime > 0s && deltaTime < Modifier::maxHistoryTime)
             baseValue = modifier->getValueAt (deltaTime);
 
-        return AutomationScaleHelpers::mapValue (baseValue, assignment->offset, assignment->value, assignment->curve);
+        return AutomationScaleHelpers::mapValue (assignment->getSourceValue (baseValue),
+                                                 assignment->offset, assignment->value, assignment->curve);
     }
 
     const Modifier::Ptr modifier;
@@ -674,6 +675,18 @@ struct AutomatableParameter::AutomationSourceList  : private ValueTreeObjectList
         return false;
     }
 
+    /** Like hasAutomationSources but also finds custom Modifier types.
+        @see EngineBehaviour::isCustomModifierType
+    */
+    static bool hasAutomationSources (Edit& edit, const juce::ValueTree& stateToCheck)
+    {
+        for (auto v : stateToCheck)
+            if (isAutomationSourceType (edit, v))
+                return true;
+
+        return false;
+    }
+
     bool isActive() const
     {
         auto num = numSources.load (std::memory_order_acquire);
@@ -763,9 +776,15 @@ private:
             || v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE);
     }
 
+    static bool isAutomationSourceType (Edit& edit, const juce::ValueTree& v)
+    {
+        return isAutomationSourceType (v)
+            || edit.engine.getEngineBehaviour().isCustomModifierType (v.getType());
+    }
+
     bool isSuitableType (const juce::ValueTree& v) const override
     {
-        if (isAutomationSourceType (v))
+        if (isAutomationSourceType (parameter.getEdit(), v))
         {
             // Old LFOs will have a paramID field that is a name. We'll convert it when we create the ModifierAutomationSource
             const auto isLegacyLFO = [&, this] { return v.hasType (IDs::LFO) && v[IDs::paramID].toString() == parameter.paramName; };
@@ -1179,7 +1198,7 @@ void AutomatableParameter::updateStream()
 {
     curveSource->updateIteratorIfNeeded();
 
-    if (automationSourceList || AutomationSourceList::hasAutomationSources (modifiersState))
+    if (automationSourceList || AutomationSourceList::hasAutomationSources (getEdit(), modifiersState))
         getAutomationSourceList()
             .visitSources ([] (AutomationSource& m)
                            {

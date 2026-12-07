@@ -159,6 +159,12 @@ public:
     /** Tests whether the Identifier is of a known Modifier type. */
     static bool isModifier (const juce::Identifier&);
 
+    /** Tests whether the Identifier is of a known Modifier type, including any custom
+        types the Engine's EngineBehaviour adds.
+        @see EngineBehaviour::isCustomModifierType
+    */
+    static bool isModifier (Engine&, const juce::Identifier&);
+
     /** Returns all the Modifiers in the list. */
     juce::ReferenceCountedArray<Modifier> getModifiers() const;
 
