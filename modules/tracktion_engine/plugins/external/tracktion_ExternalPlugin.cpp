@@ -1287,6 +1287,18 @@ void ExternalPlugin::prepareIncomingMidiMessages (MidiMessageArray& incoming, in
 
     if (incoming.isAllNotesOff)
     {
+        // A pedal can be holding notes that have already had their note-off, so it's released on
+        // every channel, not only those with a note still on. It goes first, as all-notes-off
+        // leaves notes held by a pedal that is still down
+        if (! supportsMPE)
+        {
+            for (int chan = 1; chan <= 16; ++chan)
+            {
+                midiBuffer.addEvent (juce::MidiMessage::controllerEvent (chan, 66 /* sostenuto off */, 0), 0);
+                midiBuffer.addEvent (juce::MidiMessage::controllerEvent (chan, 64 /* hold pedal off */, 0), 0);
+            }
+        }
+
         uint32_t eventsSentOnChannel = 0;
 
         activeNotes.iterate ([&eventsSentOnChannel, this, isPlaying] (int chan, int noteNumber)
@@ -1297,12 +1309,7 @@ void ExternalPlugin::prepareIncomingMidiMessages (MidiMessageArray& incoming, in
             {
                 eventsSentOnChannel |= (1u << chan);
 
-                if (! supportsMPE)
-                {
-                    midiBuffer.addEvent (juce::MidiMessage::controllerEvent (chan, 66 /* sustain pedal off */, 0), 0);
-                    midiBuffer.addEvent (juce::MidiMessage::controllerEvent (chan, 64 /* hold pedal off */, 0), 0);
-                }
-                else
+                if (supportsMPE)
                 {
                     // MPE standard (and JUCE implementation) now requires this instead of allNotesOff.
                     midiBuffer.addEvent (juce::MidiMessage::allControllersOff (1), 0);
