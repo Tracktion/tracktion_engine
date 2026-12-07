@@ -515,6 +515,183 @@ TEST_CASE ("LoopingMidiNode overlapping notes of the same pitch")
     }
 }
 
+TEST_CASE ("LoopingMidiNode graph rebuilds")
+{
+    // A rebuild that doesn't change the clip carries on with the old node's generator, so
+    // it doesn't have to be recreated and walked from the clip's start (Tracktion/tracktion_engine#524)
+    using namespace looping_midi_test_helpers;
+
+    auto& engine = *tracktion::engine::Engine::getEngines()[0];
+    auto edit = Edit::createSingleTrackEdit (engine);
+
+    const auto loopRange = BeatRange (0_bp, 4_bp);
+    const auto clipRange = BeatRange (0_bp, 16_bp);
+    const auto clipID = EditItemID::fromRawID (1234);
+    const auto duration = edit->tempoSequence.toTime (16_bp).inSeconds();
+
+    // Notes every half beat, three quarters of a beat long, so one is always on
+    auto createSequence = [] (int firstNoteNumber)
+    {
+        juce::MidiMessageSequence seq;
+
+        for (int i = 0; i < 8; ++i)
+        {
+            seq.addEvent (juce::MidiMessage::noteOn (1, firstNoteNumber + i, (juce::uint8) 100), i * 0.5);
+            seq.addEvent (juce::MidiMessage::noteOff (1, firstNoteNumber + i), i * 0.5 + 0.75);
+        }
+
+        seq.updateMatchedPairs();
+        return seq;
+    };
+
+    // A rebuild reuses the generator only if the clip is unchanged
+    {
+        const QuantisationType noQuantisation;
+        auto dynamicOffset = std::make_shared<BeatDuration>();
+
+        auto createGenerator = [&] (juce::MidiMessageSequence seq, BeatDuration offset, const QuantisationType& quantisation)
+        {
+            return std::make_unique<GeneratorAndNoteList> (std::vector<juce::MidiMessageSequence> { std::move (seq) },
+                                                           clipRange, loopRange, offset, quantisation, nullptr, 0.0f);
+        };
+
+        auto rebuild = [&] (GeneratorAndNoteList& newOne, const GeneratorAndNoteList& oldOne)
+        {
+            newOne.initialise (oldOne.getActiveNoteList(), ! newOne.hasSameContentAs (oldOne),
+                               oldOne.getSequencesHash(), dynamicOffset, &oldOne);
+        };
+
+        auto original = createGenerator (createSequence (60), 0_bd, noQuantisation);
+        original->initialise (nullptr, false, 0, dynamicOffset, nullptr);
+        REQUIRE (original->getGenerator() != nullptr);
+
+        auto unchanged = createGenerator (createSequence (60), 0_bd, noQuantisation);
+        rebuild (*unchanged, *original);
+        CHECK (unchanged->getGenerator() == original->getGenerator());
+        CHECK_EQ (unchanged->getSequencesHash(), original->getSequencesHash());
+
+        // A chain of unchanged rebuilds keeps the same one
+        auto unchangedAgain = createGenerator (createSequence (60), 0_bd, noQuantisation);
+        rebuild (*unchangedAgain, *unchanged);
+        CHECK (unchangedAgain->getGenerator() == original->getGenerator());
+
+        auto changedNotes = createGenerator (createSequence (72), 0_bd, noQuantisation);
+        rebuild (*changedNotes, *original);
+        CHECK (changedNotes->getGenerator() != nullptr);
+        CHECK (changedNotes->getGenerator() != original->getGenerator());
+
+        auto changedOffset = createGenerator (createSequence (60), 0.25_bd, noQuantisation);
+        rebuild (*changedOffset, *original);
+        CHECK (changedOffset->getGenerator() != nullptr);
+        CHECK (changedOffset->getGenerator() != original->getGenerator());
+
+        QuantisationType quantised;
+        quantised.setType ("1/4");
+        auto changedQuantisation = createGenerator (createSequence (60), 0_bd, quantised);
+        rebuild (*changedQuantisation, *original);
+        CHECK (changedQuantisation->getGenerator() != nullptr);
+        CHECK (changedQuantisation->getGenerator() != original->getGenerator());
+    }
+
+    for (auto ts : tracktion::graph::test_utilities::getTestSetups())
+    {
+        MESSAGE (juce::String ("Test setup: sample rate SR, block size BS, random blocks RND")
+                    .replace ("SR", juce::String (ts.sampleRate))
+                    .replace ("BS", juce::String (ts.blockSize))
+                    .replace ("RND", ts.randomiseBlockSizes ? "Y" : "N").toStdString());
+
+        // Plays the clip with notes in firstSequence, then replaces the graph with one with notes in
+        // secondSequence (or none) at 6.2 beats, in the middle of a note, and plays the rest
+        auto play = [&] (int firstNoteNumber, std::optional<int> secondNoteNumber)
+        {
+            tracktion::graph::PlayHead playHead;
+            playHead.setScrubbingBlockLength (timeToSample (0.08, ts.sampleRate));
+            tracktion::graph::PlayHeadState playHeadState (playHead);
+            ProcessState processState (playHeadState, edit->tempoSequence);
+            playHead.playSyncedToRange ({ 0, std::numeric_limits<int64_t>::max() });
+
+            auto createNode = [&] (int firstNote)
+            {
+                return std::make_unique<LoopingMidiNode> (std::vector<juce::MidiMessageSequence> { createSequence (firstNote) },
+                                                          juce::Range<int> (1, 2), false,
+                                                          clipRange, loopRange, 0_bd,
+                                                          LiveClipLevel(), processState, clipID,
+                                                          QuantisationType(), nullptr, 0.0f);
+            };
+
+            graph::test_utilities::TestProcess<TracktionNodePlayer> testProcess (std::make_unique<TracktionNodePlayer> (createNode (firstNoteNumber), processState,
+                                                                                                                        ts.sampleRate, ts.blockSize,
+                                                                                                                        getPoolCreatorFunction (ThreadPoolStrategy::realTime)),
+                                                                                 ts, 0, duration, false);
+            testProcess.setPlayHead (&playHead);
+
+            const auto swapSample = (int) std::llround (edit->tempoSequence.toTime (BeatPosition::fromBeats (6.2)).inSeconds() * ts.sampleRate);
+            testProcess.process (swapSample);
+
+            if (secondNoteNumber)
+                testProcess.setNode (createNode (*secondNoteNumber));
+
+            return std::pair { testProcess.processAll(), swapSample };
+        };
+
+        // An unchanged rebuild plays the same as no rebuild
+        {
+            const auto [uninterrupted, swapSample] = play (60, std::nullopt);
+            const auto [rebuilt, unused] = play (60, 60);
+            juce::ignoreUnused (swapSample, unused);
+
+            CHECK_GT (uninterrupted->midi.getNumEvents(), 0);
+            CHECK_EQ (rebuilt->midi.getNumEvents(), uninterrupted->midi.getNumEvents());
+
+            auto rebuiltIter = rebuilt->midi.begin();
+
+            for (const auto metadata : uninterrupted->midi)
+            {
+                REQUIRE (rebuiltIter != rebuilt->midi.end());
+                const auto rebuiltMetadata = *rebuiltIter++;
+
+                CHECK_EQ (rebuiltMetadata.samplePosition, metadata.samplePosition);
+                CHECK (rebuiltMetadata.getMessage().getRawDataSize() == metadata.getMessage().getRawDataSize());
+                CHECK (std::memcmp (rebuiltMetadata.data, metadata.data, (size_t) metadata.numBytes) == 0);
+            }
+        }
+
+        // A rebuild with changed notes stops notes no longer playing
+        {
+            const auto [rebuilt, swapSample] = play (60, 72);
+
+            // At 6.2 beats, note 64 (from 6 to 6.75 beats) is on and has to be stopped at the swap
+            bool noteStoppedAtSwap = false;
+            std::array<int, 128> numNotesOn {};
+
+            for (const auto metadata : rebuilt->midi)
+            {
+                const auto m = metadata.getMessage();
+
+                if (m.isNoteOn())
+                {
+                    ++numNotesOn[(size_t) m.getNoteNumber()];
+                }
+                else if (m.isNoteOff())
+                {
+                    --numNotesOn[(size_t) m.getNoteNumber()];
+
+                    if (m.getNoteNumber() == 64 && metadata.samplePosition == swapSample)
+                        noteStoppedAtSwap = true;
+                }
+
+                if (metadata.samplePosition >= swapSample && m.isNoteOn())
+                    CHECK_GE (m.getNoteNumber(), 72);
+            }
+
+            CHECK (noteStoppedAtSwap);
+
+            for (auto n : numNotesOn)
+                CHECK_EQ (n, 0);
+        }
+    }
+}
+
 } // TEST_SUITE
 
 } // namespace tracktion::inline engine
