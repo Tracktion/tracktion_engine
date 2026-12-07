@@ -1158,6 +1158,17 @@ public:
     {
     }
 
+    /** Updates the clip's position and offset, e.g. after the clip has been trimmed.
+        Returns true if this changes which source time is read for an Edit time.
+    */
+    bool setPlacement (TimeRange newClipPosition, TimeDuration newOffset)
+    {
+        const bool sourceMappingChanged = (clipPosition.getStart() - offset) != (newClipPosition.getStart() - newOffset);
+        clipPosition = newClipPosition;
+        offset = newOffset;
+        return sourceMappingChanged;
+    }
+
     bool read (TimeRange editTimeRange,
                choc::buffer::ChannelArrayView<float>& destBuffer,
                TimeDuration editDuration,
@@ -1211,8 +1222,8 @@ public:
     }
 
     std::unique_ptr<TimeRangeReader> source;
-    const TimeRange clipPosition;
-    const TimeDuration offset;
+    TimeRange clipPosition;
+    TimeDuration offset;
     const double speedRatio;
 };
 
@@ -1363,6 +1374,18 @@ public:
                                     : editToClipTimeReader->getNumChannels();
     }
 
+    /** Updates a time-based reader's clip position and offset.
+        Returns true if this changes which source time is read for an Edit time.
+        @see EditToClipTimeReader::setPlacement
+    */
+    bool setPlacement (TimeRange clipPosition, TimeDuration offset)
+    {
+        if (editToClipTimeReader)
+            return editToClipTimeReader->setPlacement (clipPosition, offset);
+
+        return false;
+    }
+
     bool read (BeatRange editBeatRange,
                TimeRange editTimeRange,
                choc::buffer::ChannelArrayView<float>& destBuffer,
@@ -1409,6 +1432,12 @@ public:
     choc::buffer::ChannelCount getNumChannels() const
     {
         return reader->getNumChannels();
+    }
+
+    /** @see EditReader::setPlacement */
+    bool setPlacement (TimeRange clipPosition, TimeDuration offset)
+    {
+        return reader->setPlacement (clipPosition, offset);
     }
 
     bool read (BeatRange editBeatRange,
@@ -1906,12 +1935,13 @@ WaveNodeRealTime::WaveNodeRealTime (const AudioFile& af,
     // This won't work with invalid or non-existent files!
     jassert (! audioFile.isNull());
 
+    // The clip's position and offset aren't in the hash, so trimming or moving a playing clip
+    // keeps its reader (and the resampler's history) rather than resetting it and fading in.
+    // The reader is given the new placement in processSection, where a change to which source
+    // time is read is treated as a jump. A speed fade's times are in the hash as they're Edit times
     auto removeRoundingError = [] (auto d) { return static_cast<float> (d.inSeconds()); };
-    hash_combine (stateHash, removeRoundingError (editPositionTime.getStart()));
-    hash_combine (stateHash, removeRoundingError (editPositionTime.getEnd()));
     hash_combine (stateHash, removeRoundingError (loopSectionTime.getStart()));
     hash_combine (stateHash, removeRoundingError (loopSectionTime.getEnd()));
-    hash_combine (stateHash, removeRoundingError (offsetTime));
     hash_combine (stateHash, speedRatio);
     hash_combine (stateHash, editItemID.getRawID());
     hash_combine (stateHash, channelsToUse.getNumChannels());
@@ -2397,8 +2427,14 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
     if (pitchAdjustReader != nullptr)
         pitchAdjustReader->setKey (getKeyToSyncTo (sectionEditTime.getStart()));
 
+    // A reader shared with the node this replaced still has its placement, so update it here
+    // rather than in prepareToPlay, where the old node might still be reading from it.
+    // If the source time read has jumped, reset and fade as if the playhead had jumped
+    const bool sourceMappingChanged = editReader->isTimeBased()
+                                        && editReader->setPlacement (editPositionTime, offsetTime);
+
     // Read through the audio stack
-    const auto isContiguous = getPlayHeadState().isContiguousWithPreviousBlock();
+    const auto isContiguous = getPlayHeadState().isContiguousWithPreviousBlock() && ! sourceMappingChanged;
     uint32_t lastSampleFadeLength = (isFirstBlock && ! sectionContainsStartOfClip) ? std::min (numFrames, 10u) : 0;
     isFirstBlock = false;
 
