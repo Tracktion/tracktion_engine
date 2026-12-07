@@ -240,12 +240,21 @@ void LockFreeMultiThreadedNodePlayer::clearThreads()
 {
     const std::scoped_lock<RealTimeSpinLock> sl (processMutex);
     threadPool->clearThreads();
+    numThreadsCreated = 0;
 }
 
 void LockFreeMultiThreadedNodePlayer::createThreads()
 {
+    const auto numThreads = numThreadsToUse.load();
+
+    // Every pool skips creating threads if it already has this many, so
+    // return before taking the lock as that would make process() drop a block
+    if (numThreadsCreated == numThreads)
+        return;
+
     const std::scoped_lock<RealTimeSpinLock> sl (processMutex);
-    threadPool->createThreads (numThreadsToUse.load(), audioWorkgroup);
+    threadPool->createThreads (numThreads, audioWorkgroup);
+    numThreadsCreated = numThreads;
 }
 
 inline void LockFreeMultiThreadedNodePlayer::pause()
