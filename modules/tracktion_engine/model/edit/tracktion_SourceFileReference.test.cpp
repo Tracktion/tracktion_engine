@@ -114,6 +114,76 @@ TEST_SUITE ("tracktion_engine")
             editFile.getParentDirectory().deleteRecursively (false);
         }
     }
+
+    TEST_CASE ("SourceFileReference: relative paths are relative to the Edit's folder whether or not it has been saved")
+    {
+        auto& engine = *Engine::getEngines()[0];
+        auto sinFile = graph::test_utilities::getSinFile<juce::WavAudioFormat> (44100.0, 1.0);
+        REQUIRE (sinFile != nullptr);
+
+        auto rootDir = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                         .getChildFile ("Music/SFRTest_UnsavedEdit");
+        rootDir.deleteRecursively (false);
+
+        auto editFile = rootDir.getChildFile ("Session/Session.tracktionedit");
+        auto recordedFile = rootDir.getChildFile ("Session/Recorded/take.wav");
+        auto sampleFile = rootDir.getChildFile ("Samples/kick.wav");
+
+        for (auto f : { recordedFile, sampleFile })
+        {
+            f.getParentDirectory().createDirectory();
+            REQUIRE (sinFile->getFile().copyFileTo (f));
+        }
+
+        // Returns the stored source and the file it resolves to
+        auto insertClip = [&] (Edit& edit, const juce::File& audioFile)
+        {
+            edit.ensureNumberOfAudioTracks (1);
+            auto clip = insertWaveClip (*getAudioTracks (edit)[0], {}, audioFile,
+                                        { .time = { 0_tp, 1_tp } },
+                                        DeleteExistingClips::no);
+            REQUIRE (clip != nullptr);
+            return std::pair (clip->getSourceFileReference().source.get(),
+                              clip->getSourceFileReference().getFile());
+        };
+
+        for (bool saved : { false, true })
+        {
+            CAPTURE (saved);
+            auto edit = createEmptyEdit (engine, editFile);
+            edit->alwaysUseRelativePaths = true;
+
+            if (saved)
+                REQUIRE (editFile.create());
+            else
+                REQUIRE (! editFile.exists());
+
+            // The stored path must be the same before and after the Edit file exists so
+            // Edits saved by hosts keep exactly the same paths as before
+            auto [recordedSource, recordedResolved] = insertClip (*edit, recordedFile);
+            CHECK (recordedSource == "Recorded/take.wav");
+            CHECK (recordedResolved == recordedFile);
+
+            auto [sampleSource, sampleResolved] = insertClip (*edit, sampleFile);
+            CHECK (sampleSource == "../Samples/kick.wav");
+            CHECK (sampleResolved == sampleFile);
+
+            // Saving the Edit later doesn't change where the paths point
+            if (! saved)
+            {
+                REQUIRE (editFile.create());
+
+                for (auto clip : getAudioTracks (*edit)[0]->getClips())
+                    if (auto wc = dynamic_cast<WaveAudioClip*> (clip))
+                        CHECK (wc->getSourceFileReference().getFile().existsAsFile());
+            }
+
+            edit.reset();
+            editFile.deleteFile();
+        }
+
+        rootDir.deleteRecursively (false);
+    }
 }
 
 } // namespace tracktion::inline engine

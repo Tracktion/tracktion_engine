@@ -140,8 +140,12 @@ juce::String SourceFileReference::findPathFromFile (Edit& edit, const juce::File
     auto editFile = edit.editFileRetriever ? edit.editFileRetriever()
                                            : getEditFileFromProjectManager (edit);
 
+    // Relative paths are always relative to the folder containing the Edit file.
+    // juce::File::getRelativePathFrom only treats its argument as a file if it exists on disk,
+    // so pass the folder explicitly or an Edit that hasn't been saved yet would get paths
+    // that are one level too deep.
     if (shouldUseRelativePath (edit, newFile, editFile))
-        return newFile.getRelativePathFrom (editFile);
+        return newFile.getRelativePathFrom (editFile.getParentDirectory());
 
     return newFile.getFullPathName();
 }
@@ -164,7 +168,8 @@ juce::File SourceFileReference::findFileFromString (Edit& edit, const juce::Stri
     if (edit.filePathResolver)
         return edit.filePathResolver (sourceDescription);
 
-    return getEditFileFromProjectManager (edit).getChildFile (sourceDescription);
+    // Relative paths are relative to the folder containing the Edit file
+    return getEditFileFromProjectManager (edit).getSiblingFile (sourceDescription);
 }
 
 juce::File SourceFileReference::getFile() const
