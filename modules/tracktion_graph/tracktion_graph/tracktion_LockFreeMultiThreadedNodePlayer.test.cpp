@@ -251,6 +251,255 @@ TEST_SUITE ("tracktion_graph")
             }
         }
     }
+    TEST_CASE ("LockFreeObject: tryTakeRetiredNonRealTime")
+    {
+        LockFreeObject<int> object;
+        auto canAlwaysRelease = [] (const int*) { return true; };
+
+        // Nothing pushed or retired
+        CHECK (object.tryTakeRetiredNonRealTime (canAlwaysRelease) == nullptr);
+        CHECK (! object.hasPendingOrRetiredNonRealTime());
+
+        // A pending object that hasn't been swapped in is never taken
+        CHECK (object.pushNonRealTime (1) == nullptr);
+        CHECK (object.hasPendingOrRetiredNonRealTime());
+        CHECK (object.tryTakeRetiredNonRealTime (canAlwaysRelease) == nullptr);
+
+        // Swapping the first object in leaves nothing retired
+        {
+            auto access = object.getScopedAccess();
+            REQUIRE (access.get() != nullptr);
+            CHECK (*access.get() == 1);
+        }
+
+        CHECK (! object.hasPendingOrRetiredNonRealTime());
+
+        // Swapping a second object in retires the first
+        CHECK (object.pushNonRealTime (2) == nullptr);
+        CHECK (object.tryTakeRetiredNonRealTime (canAlwaysRelease) == nullptr);
+
+        {
+            auto access = object.getScopedAccess();
+            REQUIRE (access.get() != nullptr);
+            CHECK (*access.get() == 2);
+        }
+
+        CHECK (object.hasPendingOrRetiredNonRealTime());
+
+        // canRelease rejecting it leaves it retired
+        CHECK (object.tryTakeRetiredNonRealTime ([] (const int*) { return false; }) == nullptr);
+        CHECK (object.hasPendingOrRetiredNonRealTime());
+
+        // canRelease is passed the retired object
+        auto retired = object.tryTakeRetiredNonRealTime ([] (const int* o) { return o != nullptr && *o == 1; });
+        REQUIRE (retired != nullptr);
+        CHECK (*retired == 1);
+        CHECK (! object.hasPendingOrRetiredNonRealTime());
+
+        // The current object is untouched
+        {
+            auto access = object.getScopedAccess();
+            REQUIRE (access.get() != nullptr);
+            CHECK (*access.get() == 2);
+        }
+
+        // The real-time thread having access means nothing can be taken
+        CHECK (object.pushNonRealTime (3) == nullptr);
+
+        {
+            auto access = object.getScopedAccess();
+            CHECK (object.tryTakeRetiredNonRealTime (canAlwaysRelease) == nullptr);
+            CHECK (object.hasPendingOrRetiredNonRealTime());
+        }
+
+        CHECK (object.tryTakeRetiredNonRealTime (canAlwaysRelease) != nullptr);
+        object.clear();
+    }
+
+    TEST_CASE ("LockFreeMultiThreadedNodePlayer: freeRetiredGraph frees the previous graph")
+    {
+        // Once the audio thread has swapped a new graph in, the previous one
+        // should be freed by freeRetiredGraph without another graph being set
+        constexpr double sampleRate = 44100.0;
+        constexpr int blockSize = 64;
+
+        auto makeGraph = [] (std::shared_ptr<int> sentinel)
+        {
+            std::vector<std::unique_ptr<Node>> nodes;
+
+            for (int i = 0; i < 4; ++i)
+                nodes.push_back (makeNode<FunctionNode> (makeNode<SinNode> (220.0f * (float) (i + 1)),
+                                                         [sentinel] (float s) { return s; }));
+
+            return std::make_unique<BasicSummingNode> (std::move (nodes));
+        };
+
+        for (size_t numThreads : { (size_t) 0, (size_t) 2 })
+        {
+            for (auto strategy : test_utilities::getThreadPoolStrategies())
+            {
+                CAPTURE (numThreads);
+                CAPTURE (test_utilities::getName (strategy).toStdString());
+
+                LockFreeMultiThreadedNodePlayer player { getPoolCreatorFunction (strategy) };
+                player.setNumThreads (numThreads);
+
+                choc::buffer::ChannelArrayBuffer<float> audioBuffer;
+                audioBuffer.resize ({ (choc::buffer::ChannelCount) 1, (choc::buffer::FrameCount) blockSize });
+                tracktion_engine::MidiMessageArray midi;
+                int64_t numSamplesDone = 0;
+
+                auto processBlocks = [&] (int numBlocks)
+                {
+                    for (int block = 0; block < numBlocks; ++block)
+                    {
+                        audioBuffer.clear();
+                        midi.clear();
+                        const auto referenceSampleRange = juce::Range<int64_t>::withStartAndLength (numSamplesDone, blockSize);
+                        player.process ({ (choc::buffer::FrameCount) blockSize, referenceSampleRange, { audioBuffer.getView(), midi } });
+                        numSamplesDone += blockSize;
+                    }
+                };
+
+                auto firstSentinel = std::make_shared<int> (1);
+                std::weak_ptr<int> firstGraphAlive = firstSentinel;
+                player.setNode (makeGraph (std::move (firstSentinel)), sampleRate, blockSize);
+                processBlocks (4);
+
+                // Nothing has been retired yet
+                CHECK (player.freeRetiredGraph());
+                CHECK (! firstGraphAlive.expired());
+
+                auto secondSentinel = std::make_shared<int> (2);
+                std::weak_ptr<int> secondGraphAlive = secondSentinel;
+                player.setNode (makeGraph (std::move (secondSentinel)), sampleRate, blockSize);
+
+                // The second graph is pending so it mustn't be taken, and the first is still in use
+                CHECK (! player.freeRetiredGraph());
+                CHECK (! firstGraphAlive.expired());
+                CHECK (! secondGraphAlive.expired());
+
+                // The second graph is swapped in, retiring the first, which isn't
+                // freed however many blocks are processed
+                processBlocks (100);
+                CHECK (! firstGraphAlive.expired());
+
+                // freeRetiredGraph never waits, so it might need a few attempts
+                // whilst pool threads finish with the first graph
+                bool nothingLeft = false;
+
+                for (int attempt = 0; attempt < 1000 && ! nothingLeft; ++attempt)
+                {
+                    nothingLeft = player.freeRetiredGraph();
+
+                    if (! nothingLeft)
+                        std::this_thread::yield();
+                }
+
+                CHECK (nothingLeft);
+                CHECK (firstGraphAlive.expired());
+                CHECK (! secondGraphAlive.expired());
+
+                // The second graph still plays
+                processBlocks (1);
+                auto juceBuffer = toAudioBuffer (audioBuffer.getView());
+                CHECK (juceBuffer.getMagnitude (0, 0, juceBuffer.getNumSamples()) > 0.0f);
+
+                player.clearNode();
+                CHECK (secondGraphAlive.expired());
+            }
+        }
+    }
+
+    TEST_CASE ("LockFreeMultiThreadedNodePlayer: freeRetiredGraph stress")
+    {
+        // Sets graphs and frees retired ones from one thread whilst blocks are
+        // processed on another, with pool threads running. Run under TSan/ASan
+        // to catch regressions
+        constexpr double sampleRate = 44100.0;
+        constexpr int blockSize = 64;
+        constexpr int numBlocksToProcess = 2000;
+
+        auto makeGraph = [] (int numSources)
+        {
+            std::vector<std::unique_ptr<Node>> nodes;
+
+            for (int i = 0; i < numSources; ++i)
+                nodes.push_back (std::make_unique<SinNode> (220.0f * (float) (i + 1)));
+
+            return std::make_unique<BasicSummingNode> (std::move (nodes));
+        };
+
+        for (auto strategy : test_utilities::getThreadPoolStrategies())
+        {
+            CAPTURE (test_utilities::getName (strategy).toStdString());
+
+            LockFreeMultiThreadedNodePlayer player { getPoolCreatorFunction (strategy) };
+            player.setNumThreads (4);
+            player.setNode (makeGraph (4), sampleRate, blockSize);
+
+            std::atomic<bool> shouldStopPushing { false };
+            std::atomic<int> numGraphsPushed { 0 };
+
+            std::thread pushingThread ([&]
+            {
+                for (int i = 0; ! shouldStopPushing; ++i)
+                {
+                    if ((i % 4) == 0)
+                    {
+                        player.setNode (makeGraph (2 + (i % 6)), sampleRate, blockSize);
+                        ++numGraphsPushed;
+                    }
+
+                    [[maybe_unused]] const bool nothingLeft = player.freeRetiredGraph();
+                    std::this_thread::yield();
+                }
+            });
+
+            choc::buffer::ChannelArrayBuffer<float> audioBuffer;
+            audioBuffer.resize ({ (choc::buffer::ChannelCount) 1, (choc::buffer::FrameCount) blockSize });
+            tracktion_engine::MidiMessageArray midi;
+            int64_t numSamplesDone = 0;
+
+            auto processBlock = [&]
+            {
+                audioBuffer.clear();
+                midi.clear();
+                const auto referenceSampleRange = juce::Range<int64_t>::withStartAndLength (numSamplesDone, blockSize);
+                player.process ({ (choc::buffer::FrameCount) blockSize, referenceSampleRange, { audioBuffer.getView(), midi } });
+                numSamplesDone += blockSize;
+            };
+
+            for (int block = 0; block < numBlocksToProcess; ++block)
+            {
+                processBlock();
+
+                if ((block % 16) == 0)
+                    std::this_thread::yield();
+            }
+
+            shouldStopPushing = true;
+            pushingThread.join();
+
+            CHECK (numGraphsPushed.load() > 0);
+
+            // Once the last graph has been swapped in, everything else should be freed
+            processBlock();
+            bool nothingLeft = false;
+
+            for (int attempt = 0; attempt < 1000 && ! nothingLeft; ++attempt)
+            {
+                nothingLeft = player.freeRetiredGraph();
+
+                if (! nothingLeft)
+                    std::this_thread::yield();
+            }
+
+            CHECK (nothingLeft);
+
+            player.clearNode();
+        }
+    }
 }
 
 } // namespace tracktion::inline graph
