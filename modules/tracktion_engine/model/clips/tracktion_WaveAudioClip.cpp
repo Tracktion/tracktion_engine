@@ -250,6 +250,11 @@ int WaveAudioClip::getCurrentTake() const
         auto takesTree = getTakesTree();
         auto pid = sourceFileReference.getSourceProjectItemRef().toString();
 
+        // File-based takes in an Edit without a Project have no ProjectItemRef,
+        // so match them against the stored source string, which is what the takes hold
+        if (pid.isEmpty())
+            pid = sourceFileReference.source.get();
+
         for (int i = takesTree.getNumChildren(); --i >= 0;)
         {
             if (takesTree.getChild (i).getProperty (IDs::source) == pid)
@@ -316,7 +321,9 @@ void WaveAudioClip::setCurrentTake (int takeIndex)
     auto mo = edit.engine.getProjectManager().getProjectItem (takeSourceRef);
     invalidateCurrentTake();
 
-    if (mo != nullptr || getCompManager().isTakeComp (takeIndex))
+    // Only takes whose ProjectItemID no longer resolves have been deleted. File-based takes
+    // (e.g. those recorded into an Edit without a Project) aren't project items so are kept
+    if (mo != nullptr || ! takeSourceRef.isProjectItemID() || getCompManager().isTakeComp (takeIndex))
         sourceFileReference.setToProjectFileReference (takeSourceRef);
     else
         takesTree.removeChild (take, getUndoManager());
