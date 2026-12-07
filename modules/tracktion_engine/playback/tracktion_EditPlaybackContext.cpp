@@ -165,7 +165,7 @@ private:
 
 //==============================================================================
 //==============================================================================
-struct EditPlaybackContext::NodePlaybackContext
+struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
 {
     NodePlaybackContext (EditPlaybackContext& epc, size_t numThreads, size_t maxNumThreadsToUse)
         : editPlaybackContext (epc),
@@ -191,6 +191,11 @@ struct EditPlaybackContext::NodePlaybackContext
         player.enableNodeMemorySharing (EditPlaybackContextInternal::getNodeMemorySharingFlag());
     }
 
+    ~NodePlaybackContext() override
+    {
+        stopTimer();
+    }
+
     void setNumThreads (size_t numThreads)
     {
         CRASH_TRACER
@@ -209,10 +214,17 @@ struct EditPlaybackContext::NodePlaybackContext
 
         if (auto currentNode = player.getNode())
             latencySamples = currentNode->getNodeProperties().latencyNumSamples;
+
+        // Once the audio thread swaps the new graph in, the previous one is retired
+        // but nothing frees it until the next graph is set, so free it from the timer.
+        // That runs on the message thread so can't run concurrently with this
+        TRACKTION_ASSERT_MESSAGE_THREAD
+        startTimerHz (2);
     }
 
     void clearNode()
     {
+        stopTimer();
         player.clearNode();
         nodeSampleRate = 0.0;
         nodeBlockSize = 0;
@@ -497,6 +509,12 @@ private:
     {
         return { static_cast<int64_t> (std::llround (referenceStreamRange.getStart())),
                  static_cast<int64_t> (std::llround (referenceStreamRange.getEnd())) };
+    }
+
+    void timerCallback() override
+    {
+        if (player.freeRetiredGraph())
+            stopTimer();
     }
 
     void ensureNumInterpolators (int numRequired)

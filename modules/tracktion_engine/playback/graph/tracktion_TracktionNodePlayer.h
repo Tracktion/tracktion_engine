@@ -113,6 +113,15 @@ public:
         nodePlayer.clearNode();
     }
 
+    /** Destroys the previous graph once the audio thread has moved on from it.
+        Returns true if nothing is left to free, false if it should be called again later.
+        @see LockFreeMultiThreadedNodePlayer::freeRetiredGraph
+    */
+    bool freeRetiredGraph()
+    {
+        return nodePlayer.freeRetiredGraph();
+    }
+
     /** Returns the current sample rate. */
     double getSampleRate() const
     {
