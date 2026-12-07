@@ -57,7 +57,8 @@ namespace
 //==============================================================================
 //==============================================================================
 ClickGenerator::ClickGenerator (Edit& e, bool isMidi)
-    : edit (e), midi (isMidi)
+    : edit (e), midi (isMidi),
+      clickOnDivisions (! e.engine.getEngineBehaviour().lengthOfOneBeatDependsOnTimeSignature())
 {
     assert (edit.getTransport().getCurrentPlaybackContext());
 }
@@ -110,6 +111,7 @@ namespace
     {
         TimePosition time;
         bool isFirstBeatOfBar = false;
+        tempo::BarsAndBeats barsBeats = {};
     };
 
     inline BeatInfo getBeatInfo (const tempo::Sequence& sequence, tempo::Sequence::Position& tempoPosition)
@@ -120,6 +122,35 @@ namespace
         const bool isFirstBeatOfBar = tempoPosition.getBarsBeats().getWholeBeats() == 0;
 
         return { beatTime, isFirstBeatOfBar };
+    }
+
+    /** In isAlwaysACrotchet mode a beat is always a quarter note, so the clicks are
+        found on whole divisions of the time signature instead.
+    */
+    inline BeatInfo getDivisionInfo (const tempo::Sequence& sequence, tempo::Sequence::Position& tempoPosition)
+    {
+        auto barsBeats = tempoPosition.getBarsBeats();
+        auto division = static_cast<int> (std::floor (barsBeats.beats.inBeats() + 1.0e-9));
+
+        if (division >= barsBeats.numerator)
+        {
+            ++barsBeats.bars;
+            division = 0;
+        }
+
+        barsBeats.beats = BeatDuration::fromBeats (division);
+
+        return { sequence.toTime (barsBeats), division == 0, barsBeats };
+    }
+
+    inline BeatInfo getNextDivisionInfo (const tempo::Sequence& sequence, tempo::Sequence::Position& tempoPosition,
+                                         const BeatInfo& current)
+    {
+        auto next = current.barsBeats;
+        next.beats = next.beats + 1_bd;
+        tempoPosition.set (next);
+
+        return getDivisionInfo (sequence, tempoPosition);
     }
 }
 
@@ -133,7 +164,25 @@ void ClickGenerator::processBlock (choc::buffer::ChannelArrayView<float>* destBu
     const bool emphasis = edit.clickTrackEmphasiseBars;
 
     tempoPosition.set (editTime.getStart());
-    auto beatInfo = getBeatInfo (sequence, tempoPosition);
+    auto beatInfo = clickOnDivisions ? getDivisionInfo (sequence, tempoPosition)
+                                     : getBeatInfo (sequence, tempoPosition);
+
+    auto getNextBeatInfo = [&]
+    {
+        if (clickOnDivisions)
+        {
+            auto next = getNextDivisionInfo (sequence, tempoPosition, beatInfo);
+
+            // Never step backwards, in case rounding found the same division again
+            if (next.time <= beatInfo.time)
+                next.time = TimePosition::fromSeconds (std::numeric_limits<double>::max());
+
+            return next;
+        }
+
+        tempoPosition.add (1_bd);
+        return getBeatInfo (sequence, tempoPosition);
+    };
 
     if (midi)
     {
@@ -153,8 +202,7 @@ void ClickGenerator::processBlock (choc::buffer::ChannelArrayView<float>* destBu
                                                        (t - editTime.getStart()).inSeconds(),
                                                        {});
 
-            tempoPosition.add (1_bd);
-            beatInfo = getBeatInfo (sequence, tempoPosition);
+            beatInfo = getNextBeatInfo();
             t = beatInfo.time;
         }
     }
@@ -191,8 +239,7 @@ void ClickGenerator::processBlock (choc::buffer::ChannelArrayView<float>* destBu
                 render (dstView);
             }
 
-            tempoPosition.add (1_bd);
-            beatInfo = getBeatInfo (sequence, tempoPosition);
+            beatInfo = getNextBeatInfo();
             t = beatInfo.time;
         }
     }
