@@ -118,6 +118,53 @@ namespace
 
         return numErrors;
     }
+    /** The bars, beats and PPQ of a Sequence at one time, in dependsOnTimeSignature mode. */
+    struct DefaultModeValues
+    {
+        double time;
+        int bars;
+        double beats, ppq, ppqOfBarStart, timeOfBarStart, timeOneBarOn, timeFromPPQ;
+    };
+
+    /** A 4/4 -> 7/8 -> 3/2 map with curved and stepped tempos, with the last change in the middle of a bar. */
+    tempo::Sequence createMixedDefaultModeSequence()
+    {
+        auto beat = [] (double b) { return BeatPosition::fromBeats (b); };
+
+        return tempo::Sequence ({{ beat (0), 120.0, 0.3f }, { beat (6), 90.0, -0.4f }, { beat (14), 140.0, 0.0f }, { beat (24), 100.0, 1.0f }},
+                                {{ beat (0), 4, 4, false }, { beat (8), 7, 8, false }, { beat (20), 3, 2, false }},
+                                tempo::LengthOfOneBeat::dependsOnTimeSignature);
+    }
+
+    std::vector<DefaultModeValues> getDefaultModeValues (const tempo::Sequence& seq)
+    {
+        std::vector<DefaultModeValues> values;
+
+        for (int i = 0; i < 80; ++i)
+        {
+            const auto time = TimePosition::fromSeconds (0.05 + i * 0.29);
+            tempo::Sequence::Position pos (seq);
+            pos.set (time);
+            const auto barsBeats = pos.getBarsBeats();
+
+            DefaultModeValues v;
+            v.time = time.inSeconds();
+            v.bars = barsBeats.bars;
+            v.beats = barsBeats.beats.inBeats();
+            v.ppq = pos.getPPQTime();
+            v.ppqOfBarStart = pos.getPPQTimeOfBarStart();
+            v.timeOfBarStart = seq.toTime (tempo::BarsAndBeats { barsBeats.bars, {} }).inSeconds();
+            v.timeOneBarOn = tempo::Sequence::Position (pos).addBars (1).inSeconds();
+
+            tempo::Sequence::Position ppqPos (seq);
+            ppqPos.setPPQTime (v.ppq);
+            v.timeFromPPQ = ppqPos.getTime().inSeconds();
+
+            values.push_back (v);
+        }
+
+        return values;
+    }
 }
 
 TEST_SUITE ("tracktion_core")
@@ -584,6 +631,222 @@ TEST_SUITE ("tracktion_core")
             CHECK_EQ (numBadSequences, 0);
         }
     }
+    TEST_CASE ("tempo::Sequence: bars and PPQ for both lengths of beat")
+    {
+        auto beat = [] (double b) { return BeatPosition::fromBeats (b); };
+        const std::vector<tempo::TempoChange> constantTempo {{ beat (0), 120.0, 1.0f }};
+
+        // The bars and PPQ are the same in seconds and quarter notes whatever a beat is
+        for (auto lengthOfOneBeat : { tempo::LengthOfOneBeat::dependsOnTimeSignature, tempo::LengthOfOneBeat::isAlwaysACrotchet })
+        {
+            const bool isAlwaysACrotchet = lengthOfOneBeat == tempo::LengthOfOneBeat::isAlwaysACrotchet;
+            INFO ("isAlwaysACrotchet: " << isAlwaysACrotchet);
+
+            {
+                // 7/8: a bar is 1.75s and 3.5 quarter notes
+                tempo::Sequence seq (constantTempo, {{ beat (0), 7, 8, false }}, lengthOfOneBeat);
+                tempo::Sequence::Position pos (seq);
+
+                pos.set (1.75s);
+                checkBarsAndBeats (pos, 1, 0);
+                CHECK_EQ (pos.getPPQTime(), doctest::Approx (3.5));
+
+                pos.set (2.0s);
+                checkBarsAndBeats (pos, 1, 1);
+                CHECK_EQ (seq.toBarsAndBeats (2.0s).bars, 1);
+                CHECK_EQ (seq.toBarsAndBeats (2.0s).beats.inBeats(), doctest::Approx (1.0));
+                CHECK_EQ (pos.getPPQTimeOfBarStart(), doctest::Approx (3.5));
+
+                CHECK_EQ (seq.toTime (tempo::BarsAndBeats { 1, {} }).inSeconds(), doctest::Approx (1.75));
+                CHECK_EQ (seq.toTime (tempo::BarsAndBeats { 1, BeatDuration::fromBeats (2) }).inSeconds(), doctest::Approx (2.25));
+                CHECK_EQ (seq.toBeats (tempo::BarsAndBeats { 1, {} }).inBeats(), doctest::Approx (isAlwaysACrotchet ? 3.5 : 7.0));
+
+                pos.set (0.25s);
+                CHECK_EQ (pos.addBars (1).inSeconds(), doctest::Approx (2.0));
+                CHECK_EQ (pos.addBars (2).inSeconds(), doctest::Approx (5.5));
+
+                pos.setPPQTime (3.5);
+                CHECK_EQ (pos.getTime().inSeconds(), doctest::Approx (1.75));
+                pos.setPPQTime (4.0);
+                CHECK_EQ (pos.getTime().inSeconds(), doctest::Approx (2.0));
+            }
+
+            {
+                // 3/2: a bar is 3s and 6 quarter notes
+                tempo::Sequence seq (constantTempo, {{ beat (0), 3, 2, false }}, lengthOfOneBeat);
+                tempo::Sequence::Position pos (seq);
+
+                pos.set (3.0s);
+                checkBarsAndBeats (pos, 1, 0);
+                CHECK_EQ (pos.getPPQTime(), doctest::Approx (6.0));
+
+                pos.set (4.0s);
+                checkBarsAndBeats (pos, 1, 1);
+                CHECK_EQ (pos.getPPQTimeOfBarStart(), doctest::Approx (6.0));
+
+                CHECK_EQ (seq.toTime (tempo::BarsAndBeats { 1, BeatDuration::fromBeats (1) }).inSeconds(), doctest::Approx (4.0));
+
+                pos.set (1.0s);
+                CHECK_EQ (pos.addBars (1).inSeconds(), doctest::Approx (4.0));
+
+                pos.setPPQTime (8.0);
+                CHECK_EQ (pos.getTime().inSeconds(), doctest::Approx (4.0));
+            }
+
+            {
+                // 4/4 -> 7/8 -> 3/2, each change on a barline
+                tempo::Sequence seq (constantTempo,
+                                     {{ beat (0), 4, 4, false }, { beat (4), 7, 8, false }, { beat (isAlwaysACrotchet ? 11 : 18), 3, 2, false }},
+                                     lengthOfOneBeat);
+                tempo::Sequence::Position pos (seq);
+                int bar = 0;
+
+                for (auto [barStartSeconds, barStartPPQ] : { std::pair (0.0, 0.0), { 2.0, 4.0 }, { 3.75, 7.5 }, { 5.5, 11.0 }, { 8.5, 17.0 } })
+                {
+                    INFO ("Bar " << bar);
+                    CHECK_EQ (seq.toTime (tempo::BarsAndBeats { bar, {} }).inSeconds(), doctest::Approx (barStartSeconds));
+
+                    pos.set (TimePosition::fromSeconds (barStartSeconds + 0.1));
+                    CHECK_EQ (pos.getBarsBeats().bars, bar);
+                    CHECK_EQ (seq.toBarsAndBeats (pos.getTime()).bars, bar);
+                    CHECK_EQ (pos.getPPQTimeOfBarStart(), doctest::Approx (barStartPPQ));
+
+                    pos.set (TimePosition::fromSeconds (barStartSeconds));
+                    CHECK_EQ (pos.getPPQTime(), doctest::Approx (barStartPPQ));
+
+                    pos.setPPQTime (barStartPPQ);
+                    CHECK_EQ (pos.getTime().inSeconds(), doctest::Approx (barStartSeconds));
+
+                    ++bar;
+                }
+            }
+        }
+    }
+
+    TEST_CASE ("tempo::Sequence: hash depends on the length of a beat")
+    {
+        auto createSequence = [] (tempo::LengthOfOneBeat lengthOfOneBeat)
+        {
+            return tempo::Sequence ({{ BeatPosition(), 120.0, 1.0f }}, {{ BeatPosition(), 7, 8, false }}, lengthOfOneBeat);
+        };
+
+        CHECK_NE (createSequence (tempo::LengthOfOneBeat::dependsOnTimeSignature).hash(),
+                  createSequence (tempo::LengthOfOneBeat::isAlwaysACrotchet).hash());
+    }
+
+    TEST_CASE ("tempo::Sequence: dependsOnTimeSignature values are unchanged")
+    {
+        // Recorded before isAlwaysACrotchet's bars and PPQ were fixed (Tracktion/tracktion_engine#521),
+        // which left this mode's arithmetic as it was. They match exactly on the Mac that recorded them,
+        // the tolerance allows for other platforms' maths libraries and floating point contraction.
+        const DefaultModeValues expected[] =
+        {
+                { 0x1.999999999999ap-5, 0, 0x1.999999999999ap-4, 0x1.999999999999ap-4, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.999999999999ap-5 },
+                { 0x1.5c28f5c28f5c2p-2, 0, 0x1.5a5a281a75e94p-1, 0x1.5a5a281a75e9bp-1, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.5c28f5c28f5c2p-2 },
+                { 0x1.428f5c28f5c29p-1, 0, 0x1.3eb1365cfcb1cp+0, 0x1.3eb1365cfcb1cp+0, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.428f5c28f5c29p-1 },
+                { 0x1.d70a3d70a3d7p-1, 0, 0x1.cddbb28de5d08p+0, 0x1.cddbb28de5d05p+0, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.d70a3d70a3d7p-1 },
+                { 0x1.35c28f5c28f5cp+0, 0, 0x1.2d48f6235af56p+1, 0x1.2d48f6235af57p+1, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.35c28f5c28f5cp+0 },
+                { 0x1.8p+0, 0, 0x1.725011b2b9c86p+1, 0x1.725011b2b9c87p+1, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.8p+0 },
+                { 0x1.ca3d70a3d70a3p+0, 0, 0x1.b5e5e086264bdp+1, 0x1.b5e5e086264bcp+1, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.ca3d70a3d70a2p+0 },
+                { 0x1.0a3d70a3d70a4p+1, 0, 0x1.f7ea9b6db4b6dp+1, 0x1.f7ea9b6db4b6cp+1, 0x0p+0, 0x0p+0, 0x1.0ed4143b8ede9p+1, 0x1.0a3d70a3d70a4p+1 },
+                { 0x1.2f5c28f5c28f5p+1, 1, 0x1.c1de59570dae8p-2, 0x1.1c1de59570dbp+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.2f5c28f5c28f6p+1 },
+                { 0x1.547ae147ae147p+1, 1, 0x1.dad0b6da9d0dcp-1, 0x1.3b5a16db53a1bp+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.547ae147ae147p+1 },
+                { 0x1.7999999999999p+1, 1, 0x1.6657c4269b60ep+0, 0x1.5995f109a6d83p+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.7999999999999p+1 },
+                { 0x1.9eb851eb851ebp+1, 1, 0x1.daf2926ae949ep+0, 0x1.76bca49aba528p+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.9eb851eb851ebp+1 },
+                { 0x1.c3d70a3d70a3dp+1, 1, 0x1.264c8bcceca6p+1, 0x1.932645e676531p+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.c3d70a3d70a3dp+1 },
+                { 0x1.e8f5c28f5c28fp+1, 1, 0x1.621104054dc6fp+1, 0x1.b1088202a6e37p+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.e8f5c28f5c28fp+1 },
+                { 0x1.070a3d70a3d7p+2, 1, 0x1.a13233024648ap+1, 0x1.d099198123245p+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.070a3d70a3d7p+2 },
+                { 0x1.1999999999999p+2, 1, 0x1.e366d910abd6p+1, 0x1.f1b36c8855eafp+2, 0x1p+2, 0x1.0ed4143b8ede9p+1, 0x1.0ed4143b8ede9p+1, 0x1.1999999999999p+2 },
+                { 0x1.2c28f5c28f5c2p+2, 2, 0x1.255a9fed26688p-1, 0x1.092ad4ff69334p+3, 0x1p+3, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.2c28f5c28f5c2p+2 },
+                { 0x1.3eb851eb851ebp+2, 2, 0x1.b87fd8f42a0bcp+0, 0x1.1b87fd8f42a0bp+3, 0x1p+3, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.3eb851eb851ebp+2 },
+                { 0x1.5147ae147ae14p+2, 2, 0x1.77aef061eaf08p+1, 0x1.2ef5de0c3d5e1p+3, 0x1p+3, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.5147ae147ae14p+2 },
+                { 0x1.63d70a3d70a3dp+2, 2, 0x1.0d1ca338204bep+2, 0x1.434728ce0813p+3, 0x1p+3, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.63d70a3d70a3dp+2 },
+                { 0x1.7666666666666p+2, 2, 0x1.615b852baefbdp+2, 0x1.5856e14aebbfp+3, 0x1p+3, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.7666666666666p+2 },
+                { 0x1.88f5c28f5c28fp+2, 2, 0x1.b72bb8e8bcaa2p+2, 0x1.6dcaee3a2f2a6p+3, 0x1.ffffffffffffbp+2, 0x1.21615c5a7887fp+2, 0x1.0ed4143b8ede9p+1, 0x1.88f5c28f5c28fp+2 },
+                { 0x1.9b851eb851eb8p+2, 3, 0x1.28e073e1c063cp+0, 0x1.828e073e1c05dp+3, 0x1.6fffffffffff9p+3, 0x1.8ae64a1cf6242p+2, 0x1.0ed4143b8ede9p+1, 0x1.9b851eb851eb8p+2 },
+                { 0x1.ae147ae147ae1p+2, 3, 0x1.343d39eb813cep+1, 0x1.9687a73d70273p+3, 0x1.6fffffffffff9p+3, 0x1.8ae64a1cf6242p+2, 0x1.0ed4143b8ede9p+1, 0x1.ae147ae147ae1p+2 },
+                { 0x1.c0a3d70a3d70ap+2, 3, 0x1.cdfa388276b71p+1, 0x1.a9bf47104ed67p+3, 0x1.6fffffffffff9p+3, 0x1.8ae64a1cf6242p+2, 0x1.0ed4143b8ede9p+1, 0x1.c0a3d70a3d70ap+2 },
+                { 0x1.d333333333333p+2, 3, 0x1.30f0e89dd0b5cp+2, 0x1.bc3c3a27742dp+3, 0x1.6fffffffffff9p+3, 0x1.8ae64a1cf6242p+2, 0x1.0ed4143b8ede9p+1, 0x1.d333333333333p+2 },
+                { 0x1.e5c28f5c28f5cp+2, 4, 0x1.0f0080e744e6p-2, 0x1.d0f0080e744fap+3, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.e5c28f5c28f5cp+2 },
+                { 0x1.f851eb851eb85p+2, 4, 0x1.159ad43cd8c7cp-1, 0x1.e2b35a879b1a3p+3, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.f851eb851eb85p+2 },
+                { 0x1.0570a3d70a3d7p+3, 4, 0x1.a25b548cb9574p-1, 0x1.f44b6a91972c3p+3, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.0570a3d70a3d7p+3 },
+                { 0x1.0eb851eb851ebp+3, 4, 0x1.16e22649bd18ep+0, 0x1.02dc44c937a3cp+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.0eb851eb851ecp+3 },
+                { 0x1.18p+3, 4, 0x1.5bec299116e47p+0, 0x1.0b7d853222dd3p+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.18p+3 },
+                { 0x1.2147ae147ae14p+3, 4, 0x1.a04d057d9bcep+0, 0x1.1409a0afb37a6p+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.2147ae147ae13p+3 },
+                { 0x1.2a8f5c28f5c29p+3, 4, 0x1.e4061192d6ee8p+0, 0x1.1c80c2325ade7p+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.2a8f5c28f5c29p+3 },
+                { 0x1.33d70a3d70a3dp+3, 4, 0x1.138c55d0f2963p+1, 0x1.24e315743ca63p+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.33d70a3d70a3dp+3 },
+                { 0x1.3d1eb851eb852p+3, 4, 0x1.34c31bfb23c5p+1, 0x1.2d30c6fec8f1ep+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.3d1eb851eb852p+3 },
+                { 0x1.4666666666666p+3, 4, 0x1.55a810c2312a4p+1, 0x1.356a04308c4b3p+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.4666666666666p+3 },
+                { 0x1.4fae147ae147ap+3, 4, 0x1.763bed0cdec7fp+1, 0x1.3d8efb4337b2ap+4, 0x1.c000000000014p+3, 0x1.d7113c38680aep+2, 0x1.0ed4143b8ede9p+1, 0x1.4fae147ae147ap+3 },
+                { 0x1.58f5c28f5c28fp+3, 5, 0x1.67f6d478df549p-3, 0x1.459fdb51e37dfp+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.58f5c28f5c28fp+3 },
+                { 0x1.623d70a3d70a3p+3, 5, 0x1.b39a8bf1fb8f8p-2, 0x1.4d9cd45f8fdd2p+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.623d70a3d70a3p+3 },
+                { 0x1.6b851eb851eb8p+3, 5, 0x1.586175de603p-1, 0x1.5586175de603ap+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.6b851eb851eb8p+3 },
+                { 0x1.74cccccccccccp+3, 5, 0x1.d5bd6343d2034p-1, 0x1.5d5bd6343d20dp+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.74cccccccccccp+3 },
+                { 0x1.7e147ae147ae1p+3, 5, 0x1.28f21e3734176p+0, 0x1.651e43c6e6838p+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.7e147ae147aep+3 },
+                { 0x1.875c28f5c28f5p+3, 5, 0x1.66cffc1511f51p+0, 0x1.6cd9ff82a23f4p+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.875c28f5c28f5p+3 },
+                { 0x1.90a3d70a3d70ap+3, 5, 0x1.a4add9f2efd32p+0, 0x1.7495bb3e5dfbp+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.90a3d70a3d70ap+3 },
+                { 0x1.99eb851eb851ep+3, 5, 0x1.e28bb7d0cdb0dp+0, 0x1.7c5176fa19b6bp+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.99eb851eb851ep+3 },
+                { 0x1.a333333333333p+3, 5, 0x1.1034cad755c77p+1, 0x1.840d32b5d5728p+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.a333333333334p+3 },
+                { 0x1.ac7ae147ae147p+3, 5, 0x1.2f23b9c644b64p+1, 0x1.8bc8ee71912e3p+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.ac7ae147ae147p+3 },
+                { 0x1.b5c28f5c28f5cp+3, 5, 0x1.4e12a8b533a55p+1, 0x1.9384aa2d4ce9fp+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.b5c28f5c28f5cp+3 },
+                { 0x1.bf0a3d70a3d7p+3, 5, 0x1.6d0197a422943p+1, 0x1.9b4065e908a5ap+4, 0x1.400000000000ap+4, 0x1.527863097d0e8p+3, 0x1.0ed4143b8ede9p+1, 0x1.bf0a3d70a3d7p+3 },
+                { 0x1.c851eb851eb85p+3, 6, 0x1.7e10d2623066bp-4, 0x1.a2fc21a4c4616p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.c851eb851eb84p+3 },
+                { 0x1.d199999999999p+3, 6, 0x1.56fbac1003906p-2, 0x1.aab7dd60801d2p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.d199999999999p+3 },
+                { 0x1.dae147ae147aep+3, 6, 0x1.273991c3bd846p-1, 0x1.b273991c3bd8ep+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.dae147ae147aep+3 },
+                { 0x1.e428f5c28f5c2p+3, 6, 0x1.a2f54d7f793fbp-1, 0x1.ba2f54d7f794ap+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.e428f5c28f5c3p+3 },
+                { 0x1.ed70a3d70a3d6p+3, 6, 0x1.0f58849d9a7d8p+0, 0x1.c1eb1093b3505p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.ed70a3d70a3d6p+3 },
+                { 0x1.f6b851eb851ebp+3, 6, 0x1.4d36627b785bap+0, 0x1.c9a6cc4f6f0c1p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.f6b851eb851ebp+3 },
+                { 0x1.fffffffffffffp+3, 6, 0x1.8b14405956394p+0, 0x1.d162880b2ac7cp+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.ffffffffffffep+3 },
+                { 0x1.04a3d70a3d70ap+4, 6, 0x1.c8f21e3734176p+0, 0x1.d91e43c6e6838p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.04a3d70a3d70ap+4 },
+                { 0x1.0947ae147ae14p+4, 6, 0x1.0367fe0a88fa8p+1, 0x1.e0d9ff82a23f4p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.0947ae147ae14p+4 },
+                { 0x1.0deb851eb851ep+4, 6, 0x1.2256ecf977e96p+1, 0x1.e895bb3e5dfafp+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.0deb851eb851ep+4 },
+                { 0x1.128f5c28f5c29p+4, 6, 0x1.4145dbe866d8ap+1, 0x1.f05176fa19b6cp+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.128f5c28f5c29p+4 },
+                { 0x1.1733333333333p+4, 6, 0x1.6034cad755c77p+1, 0x1.f80d32b5d5728p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.1733333333333p+4 },
+                { 0x1.1bd70a3d70a3dp+4, 6, 0x1.7f23b9c644b64p+1, 0x1.ffc8ee71912e3p+4, 0x1.a00000000000ap+4, 0x1.c4bcf658ffddcp+3, 0x1.0ed4143b8ede9p+1, 0x1.1bd70a3d70a3dp+4 },
+                { 0x1.207ae147ae147p+4, 7, 0x1.e12a8b533a52p-3, 0x1.03c25516a674fp+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.207ae147ae147p+4 },
+                { 0x1.251eb851eb852p+4, 7, 0x1.e80cbd2114a3p-2, 0x1.07a032f48452ep+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.251eb851eb852p+4 },
+                { 0x1.29c28f5c28f5cp+4, 7, 0x1.6fc21a4c460ccp-1, 0x1.0b7e10d26230bp+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.29c28f5c28f5cp+4 },
+                { 0x1.2e66666666666p+4, 7, 0x1.eb7dd60801c8p-1, 0x1.0f5beeb0400e9p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.2e66666666666p+4 },
+                { 0x1.330a3d70a3d7p+4, 7, 0x1.339cc8e1dec1cp+0, 0x1.1339cc8e1dec6p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.330a3d70a3d6fp+4 },
+                { 0x1.37ae147ae147bp+4, 7, 0x1.717aa6bfbca04p+0, 0x1.1717aa6bfbca5p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.37ae147ae147bp+4 },
+                { 0x1.3c51eb851eb85p+4, 7, 0x1.af58849d9a7ep+0, 0x1.1af58849d9a83p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.3c51eb851eb86p+4 },
+                { 0x1.40f5c28f5c28fp+4, 7, 0x1.ed36627b785b8p+0, 0x1.1ed36627b786p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.40f5c28f5c28ep+4 },
+                { 0x1.4599999999999p+4, 7, 0x1.158a202cab1cap+1, 0x1.22b144059563ep+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.4599999999999p+4 },
+                { 0x1.4a3d70a3d70a3p+4, 7, 0x1.34790f1b9a0b8p+1, 0x1.268f21e37341cp+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.4a3d70a3d70a4p+4 },
+                { 0x1.4ee147ae147aep+4, 7, 0x1.5367fe0a88facp+1, 0x1.2a6cffc1511fap+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.4ee147ae147aep+4 },
+                { 0x1.53851eb851eb8p+4, 7, 0x1.7256ecf977e98p+1, 0x1.2e4add9f2efd8p+5, 0x1.0000000000005p+5, 0x1.1bf814c619888p+4, 0x1.0ed4143b8ede9p+1, 0x1.53851eb851eb8p+4 },
+                { 0x1.5828f5c28f5c2p+4, 8, 0x1.145dbe866d86p-3, 0x1.3228bb7d0cdb6p+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.5828f5c28f5c2p+4 },
+                { 0x1.5ccccccccccccp+4, 8, 0x1.81a656baae3ap-2, 0x1.3606995aeab94p+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.5cccccccccccdp+4 },
+                { 0x1.6170a3d70a3d7p+4, 8, 0x1.3c8ee71912dap-1, 0x1.39e47738c8972p+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.6170a3d70a3d8p+4 },
+                { 0x1.66147ae147ae1p+4, 8, 0x1.b84aa2d4ce95p-1, 0x1.3dc25516a675p+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.66147ae147ae2p+4 },
+                { 0x1.6ab851eb851ebp+4, 8, 0x1.1a032f4845284p+0, 0x1.41a032f48452dp+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.6ab851eb851ebp+4 },
+                { 0x1.6f5c28f5c28f5p+4, 8, 0x1.57e10d262306p+0, 0x1.457e10d26230bp+5, 0x1.3000000000005p+5, 0x1.5591ae5fb3222p+4, 0x1.0ed4143b8ede9p+1, 0x1.6f5c28f5c28f6p+4 }
+        };
+
+        const auto actual = getDefaultModeValues (createMixedDefaultModeSequence());
+        REQUIRE_EQ (actual.size(), std::size (expected));
+
+        auto isNear = [] (double v1, double v2) { return std::abs (v1 - v2) < 1.0e-9; };
+        int numErrors = 0;
+
+        for (size_t i = 0; i < actual.size(); ++i)
+        {
+            const auto& a = actual[i];
+            const auto& e = expected[i];
+
+            if (a.bars != e.bars || ! isNear (a.time, e.time) || ! isNear (a.beats, e.beats)
+                || ! isNear (a.ppq, e.ppq) || ! isNear (a.ppqOfBarStart, e.ppqOfBarStart)
+                || ! isNear (a.timeOfBarStart, e.timeOfBarStart) || ! isNear (a.timeOneBarOn, e.timeOneBarOn)
+                || ! isNear (a.timeFromPPQ, e.timeFromPPQ))
+            {
+                INFO ("Position " << i);
+                ++numErrors;
+            }
+        }
+
+        CHECK_EQ (numErrors, 0);
+    }
+
 }
 
 } // namespace tracktion::inline core
