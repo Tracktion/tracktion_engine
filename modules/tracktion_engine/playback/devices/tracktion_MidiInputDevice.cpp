@@ -1072,7 +1072,7 @@ public:
         return consumeNote (message) || handleIncomingMidiMessage (message, sourceID);
     }
 
-    void setNoteConsumer (NoteConsumer newConsumer) override
+    void setNoteConsumer (MidiInputDevice::NoteConsumer newConsumer)
     {
         {
             const std::scoped_lock sl (noteConsumerMutex);
@@ -1083,7 +1083,7 @@ public:
         // The old function is destroyed here, outside the lock
     }
 
-    void injectMidiMessage (juce::MidiMessage m, MPESourceID sourceID) override
+    void injectMidiMessage (juce::MidiMessage m, MPESourceID sourceID)
     {
         if (m.getTimeStamp() == 0)
             m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
@@ -1529,7 +1529,7 @@ private:
     std::unique_ptr<RecordStopper> recordStopper;
 
     std::mutex noteConsumerMutex;
-    NoteConsumer noteConsumer;
+    MidiInputDevice::NoteConsumer noteConsumer;
     ActiveNoteList consumedNotes;           // Every note whose note-off has still to be taken
     ActiveNoteList currentConsumerNotes;    // The ones the current noteConsumer took, so is told about
 
@@ -1695,6 +1695,25 @@ void MidiInputDevice::masterTimeUpdate (double time)
 
     for (auto instance : instances)
         instance->masterTimeUpdate (time);
+}
+
+static MidiInputDeviceInstanceBase* asMidiInstance (InputDeviceInstance& instance)
+{
+    auto midiInstance = dynamic_cast<MidiInputDeviceInstanceBase*> (&instance);
+    jassert (midiInstance != nullptr); // Only a MIDI input's instance can take or be sent notes
+    return midiInstance;
+}
+
+void MidiInputDevice::setNoteConsumer (InputDeviceInstance& instance, NoteConsumer consumer)
+{
+    if (auto midiInstance = asMidiInstance (instance))
+        midiInstance->setNoteConsumer (std::move (consumer));
+}
+
+void MidiInputDevice::injectMidiMessage (InputDeviceInstance& instance, juce::MidiMessage m, MPESourceID sourceID)
+{
+    if (auto midiInstance = asMidiInstance (instance))
+        midiInstance->injectMidiMessage (std::move (m), sourceID);
 }
 
 void MidiInputDevice::sendMessageToInstance (MidiInputDeviceInstanceBase& instance, const juce::MidiMessage& message, MPESourceID sourceID)

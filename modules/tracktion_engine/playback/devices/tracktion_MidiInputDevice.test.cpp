@@ -93,7 +93,7 @@ TEST_SUITE ("tracktion_engine")
 
         SUBCASE ("Taken notes go no further and the others do")
         {
-            instance.setNoteConsumer (takeBelow60);
+            MidiInputDevice::setNoteConsumer (instance, takeBelow60);
             on (40);
             on (70);
             off (40);
@@ -107,12 +107,12 @@ TEST_SUITE ("tracktion_engine")
         SUBCASE ("Another Edit using the device gets the notes one takes, and not the ones it injects")
         {
             TestEdit other (engine, device);
-            instance.setNoteConsumer (takeBelow60);
+            MidiInputDevice::setNoteConsumer (instance, takeBelow60);
 
             on (40);
             off (40);
-            instance.injectMidiMessage (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 100), {});
-            instance.injectMidiMessage (juce::MidiMessage::noteOff (1, 52), {});
+            MidiInputDevice::injectMidiMessage (instance, juce::MidiMessage::noteOn (1, 52, (juce::uint8) 100), {});
+            MidiInputDevice::injectMidiMessage (instance, juce::MidiMessage::noteOff (1, 52), {});
 
             CHECK_EQ (taken, juce::String ("+40 -40 "));
             CHECK_EQ (edit.passed, juce::String ("+52 -52 "));
@@ -122,7 +122,7 @@ TEST_SUITE ("tracktion_engine")
         SUBCASE ("It goes with the instance")
         {
             auto captured = std::make_shared<int> (0);
-            instance.setNoteConsumer ([captured] (auto&) { return true; });
+            MidiInputDevice::setNoteConsumer (instance, [captured] (auto&) { return true; });
             on (40);
             edit.free();
             CHECK_EQ (captured.use_count(), 1);
@@ -134,9 +134,9 @@ TEST_SUITE ("tracktion_engine")
 
         SUBCASE ("Clearing it while a note is held still takes the note-off, without calling it")
         {
-            instance.setNoteConsumer (takeBelow60);
+            MidiInputDevice::setNoteConsumer (instance, takeBelow60);
             on (40);
-            instance.setNoteConsumer (nullptr);
+            MidiInputDevice::setNoteConsumer (instance, nullptr);
             off (40);
             CHECK_EQ (taken, juce::String ("+40 "));
             CHECK_EQ (edit.passed, juce::String());
@@ -148,11 +148,11 @@ TEST_SUITE ("tracktion_engine")
 
         SUBCASE ("A new function isn't told about the notes the last one took")
         {
-            instance.setNoteConsumer (takeBelow60);
+            MidiInputDevice::setNoteConsumer (instance, takeBelow60);
             on (40);
 
             juce::String takenByNew;
-            instance.setNoteConsumer ([&takenByNew] (auto& m) { takenByNew << describe (m); return true; });
+            MidiInputDevice::setNoteConsumer (instance, [&takenByNew] (auto& m) { takenByNew << describe (m); return true; });
             off (40);
             CHECK_EQ (takenByNew, juce::String());
 
@@ -165,7 +165,7 @@ TEST_SUITE ("tracktion_engine")
         SUBCASE ("A note held from before it was set gets its note-off")
         {
             on (40);
-            instance.setNoteConsumer (takeBelow60);
+            MidiInputDevice::setNoteConsumer (instance, takeBelow60);
             off (40);
             CHECK_EQ (taken, juce::String());
             CHECK_EQ (edit.passed, juce::String ("+40 -40 "));
@@ -173,7 +173,7 @@ TEST_SUITE ("tracktion_engine")
 
         SUBCASE ("Channels are separate")
         {
-            instance.setNoteConsumer ([] (auto& m) { return m.getChannel() == 2; });
+            MidiInputDevice::setNoteConsumer (instance, [] (auto& m) { return m.getChannel() == 2; });
             on (40, 1);
             on (40, 2);
             off (40, 2);
@@ -184,12 +184,12 @@ TEST_SUITE ("tracktion_engine")
         SUBCASE ("Timestamps are on the system clock, and an injected one lines up with the key it's for")
         {
             double keyTime = 0;
-            instance.setNoteConsumer ([&keyTime] (auto& m) { keyTime = m.getTimeStamp(); return true; });
+            MidiInputDevice::setNoteConsumer (instance, [&keyTime] (auto& m) { keyTime = m.getTimeStamp(); return true; });
             const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
             on (40);
             CHECK (keyTime == doctest::Approx (now).epsilon (0.001));
 
-            instance.injectMidiMessage (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 100).withTimeStamp (keyTime), {});
+            MidiInputDevice::injectMidiMessage (instance, juce::MidiMessage::noteOn (1, 52, (juce::uint8) 100).withTimeStamp (keyTime), {});
             CHECK (edit.lastTime - device.getAdjustSecs() == doctest::Approx (keyTime).epsilon (0.001));
         }
 
@@ -209,8 +209,8 @@ TEST_SUITE ("tracktion_engine")
 
             for (int i = 0; i < 1000; ++i)
             {
-                instance.setNoteConsumer ([captured] (auto&) { ++*captured; return true; });
-                instance.setNoteConsumer (nullptr);
+                MidiInputDevice::setNoteConsumer (instance, [captured] (auto&) { ++*captured; return true; });
+                MidiInputDevice::setNoteConsumer (instance, nullptr);
                 CHECK_EQ (captured.use_count(), 1);
             }
 

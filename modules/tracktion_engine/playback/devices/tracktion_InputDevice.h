@@ -373,42 +373,6 @@ public:
     /** Base classes should override this to remove the Consumer internally. */
     virtual void removeConsumer (Consumer*) = 0;
 
-    //==============================================================================
-    /** A function that can take notes arriving at this instance before they're recorded or sent to tracks.
-        It's passed a note-on and returns true to take it, or false to let it carry on as normal.
-        If it takes a note-on, it's also passed the note-off that goes with it, which is always taken.
-
-        The timestamp is in seconds, in terms of juce::Time::getMillisecondCounterHiRes().
-
-        It's called on whichever thread the MIDI arrives on, usually the driver's, with a lock held.
-        So it must be quick, and it mustn't call setNoteConsumer or send any MIDI to the device.
-    */
-    using NoteConsumer = std::function<bool (const juce::MidiMessage&)>;
-
-    /** Sets the function that can take this instance's notes, or clears it if this is nullptr.
-        Only this instance's Edit is affected: others using the same device still get the notes, and
-        so do the device's retrospective buffer and key listeners.
-
-        Once this returns, the previous function isn't running and won't be called again, so whatever
-        it captured can be deleted. It isn't told about the notes it still held, but their note-offs
-        are still taken when they arrive, so tracks never get a note-off without its note-on.
-
-        This is for instances of physical and virtual MIDI devices. Others ignore it, including track
-        devices and the devices of a HostedAudioDeviceInterface, whose MIDI arrives on the audio thread.
-
-        An instance has one function at a time and it goes with the instance, so re-set it when the
-        instances are re-created.
-        @see TransportControl::Listener::playbackContextChanged
-    */
-    virtual void setNoteConsumer (NoteConsumer)     {}
-
-    /** Records a MIDI message and sends it to tracks as if it had arrived from the device, but only
-        for this instance. It isn't offered to the NoteConsumer, so this is how to play something in
-        place of the notes that took.
-        The timestamp is as for NoteConsumer, or 0 for now. Ignored if this isn't a MIDI device.
-    */
-    virtual void injectMidiMessage (juce::MidiMessage, MPESourceID)     {}
-
 protected:
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;
