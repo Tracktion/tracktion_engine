@@ -670,13 +670,19 @@ std::unique_ptr<Edit> loadEditFromFile (Engine& engine, const juce::File& editFi
                                         Edit::LoadContext* loadContext)
 {
     auto editState = loadEditFromFile (engine, editFile, ProjectItemID{});
-    return createEdit (engine, editState, [editFile] { return editFile; }, role, loadContext);
+    return loadEditFromState (engine, editState, editFile, role, loadContext);
 }
 
 std::unique_ptr<Edit> loadEditFromState (Engine& engine, const juce::ValueTree& editState, Edit::EditRole role,
                                          Edit::LoadContext* loadContext)
 {
     return createEdit (engine, editState, {}, role, loadContext);
+}
+
+std::unique_ptr<Edit> loadEditFromState (Engine& engine, const juce::ValueTree& editState, const juce::File& editFile,
+                                         Edit::EditRole role, Edit::LoadContext* loadContext)
+{
+    return createEdit (engine, editState, [editFile] { return editFile; }, role, loadContext);
 }
 
 std::unique_ptr<Edit> createEmptyEdit (Engine& engine, const juce::File& editFile)
