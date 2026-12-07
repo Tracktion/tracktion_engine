@@ -1617,6 +1617,11 @@ private:
         coreWebViewController = controller;
         coreWebView = view;
 
+        // Focus may have reached this window before the controller existed, when
+        // WM_SETFOCUS had nothing to pass it on to
+        if (GetFocus() == hwnd.hwnd)
+            takeFocus();
+
         if (options.transparentBackground)
         {
             COMPtr<ICoreWebView2Controller2> controller2;
