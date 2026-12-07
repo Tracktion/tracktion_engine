@@ -529,6 +529,52 @@ TEST_SUITE ("tracktion_engine")
             CHECK(! volPlugin->isActiveParameter (*volParam));
         }
     }
+
+    TEST_CASE ("Modifier assignment added to the tree")
+    {
+        // An assignment added straight to the MODIFIERASSIGNMENTS tree, without going
+        // through addModifier or getAssignments, must still modulate the parameter
+        auto& engine = *Engine::getEngines()[0];
+        auto edit = engine::test_utilities::createTestEdit (engine, 1, Edit::forEditing);
+        auto track = getAudioTracks (*edit)[0];
+        auto volPlugin = track->getVolumePlugin();
+        auto volParam = volPlugin->volParam;
+        auto& um = edit->getUndoManager();
+
+        auto lfo = track->getModifierList()->insertModifier (juce::ValueTree (IDs::LFO), 0, nullptr);
+        REQUIRE (lfo != nullptr);
+
+        auto modifiersState = volPlugin->state.getChildWithName (IDs::MODIFIERASSIGNMENTS);
+        REQUIRE (modifiersState.isValid());
+
+        um.beginNewTransaction();
+        modifiersState.addChild (createValueTree (IDs::LFO,
+                                                  IDs::source, lfo->itemID,
+                                                  IDs::paramID, volParam->paramID,
+                                                  IDs::value, 1.0f),
+                                 -1, &um);
+
+        auto checkActive = [&] (bool shouldBeActive)
+        {
+            CHECK_EQ (volParam->isAutomationActive(), shouldBeActive);
+            CHECK_EQ (volPlugin->isAutomationNeeded(), shouldBeActive);
+            CHECK_EQ (volPlugin->isActiveParameter (*volParam), shouldBeActive);
+        };
+
+        checkActive (true);
+
+        um.beginNewTransaction();
+        um.undo();
+        checkActive (false);
+
+        um.redo();
+        checkActive (true);
+
+        // The LFO modulates the volume during playback
+        auto player = test_utilities::createEnginePlayer (*edit, {});
+        test_utilities::process (*player, 0.3s);
+        CHECK (std::abs (volParam->getCurrentModifierValue()) > 0.001f);
+    }
 }
 #endif
 
