@@ -1723,7 +1723,19 @@ private:
             if (auto w = getPimpl (h))
                 w->setVisible (wp != 0);
 
+        // The WebView2 control only takes keyboard focus when it's asked to, so pass it
+        // on when the host gives focus to this window (e.g. with SetFocus)
+        if (msg == WM_SETFOCUS)
+            if (auto w = getPimpl (h))
+                w->takeFocus();
+
         return DefWindowProcW (h, msg, wp, lp);
+    }
+
+    void takeFocus()
+    {
+        if (coreWebViewController)
+            coreWebViewController->MoveFocus (COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
 
     void setVisible (bool b)
