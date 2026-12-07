@@ -197,7 +197,7 @@ private:
 
     std::unique_ptr<ProcessPriorityBooster> priorityBooster;
 
-    juce::OwnedArray<InputDeviceInstance> waveInputs, midiInputs;
+    juce::ReferenceCountedArray<InputDeviceInstance> waveInputs, midiInputs;
     juce::OwnedArray<WaveOutputDeviceInstance> waveOutputs;
     juce::OwnedArray<MidiOutputDeviceInstance> midiOutputs;
 

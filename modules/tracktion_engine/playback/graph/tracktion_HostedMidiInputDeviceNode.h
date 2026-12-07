@@ -34,6 +34,7 @@ public:
 private:
     //==============================================================================
     InputDeviceInstance& instance;
+    const InputDeviceInstance::Ptr instanceRef { &instance }; // Keeps the instance alive for as long as this Node exists
 
     tracktion::graph::RealTimeSpinLock bufferMutex;
     MidiMessageArray incomingMessages;

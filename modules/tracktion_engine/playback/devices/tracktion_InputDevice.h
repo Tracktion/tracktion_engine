@@ -81,11 +81,17 @@ protected:
     Whereas InputDevice[s] are Engine level objects, instances apply to an Edit
     and can therefore be assigned to slots/tracks etc.
     @see EditInputDevices
+
+    Instances are owned by their EditPlaybackContext but are reference counted so
+    that playback graph nodes using them can keep them alive until the last graph
+    referring to them has been destroyed.
 */
-class InputDeviceInstance   : protected juce::ValueTree::Listener
+class InputDeviceInstance   : public juce::ReferenceCountedObject,
+                              protected juce::ValueTree::Listener
 {
 public:
     struct Destination;
+    using Ptr = juce::ReferenceCountedObjectPtr<InputDeviceInstance>;
 
     //==============================================================================
     //==============================================================================

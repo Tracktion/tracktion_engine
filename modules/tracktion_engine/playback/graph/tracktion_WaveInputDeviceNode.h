@@ -31,6 +31,7 @@ public:
 private:
     //==============================================================================
     InputDeviceInstance& instance;
+    const InputDeviceInstance::Ptr instanceRef { &instance }; // Keeps the instance alive for as long as this Node exists
     WaveInputDevice& waveInputDevice;
     uint32_t lastCallbackTime = 0;
     tracktion::graph::AudioFifo audioFifo { 1, 32 };
