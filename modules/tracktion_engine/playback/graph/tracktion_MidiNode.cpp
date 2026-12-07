@@ -14,6 +14,17 @@
 
 namespace tracktion::inline engine {
 
+namespace
+{
+    std::shared_ptr<const std::vector<juce::MidiMessageSequence>> createMatchedSharedMidiSequences (std::vector<juce::MidiMessageSequence> sequences)
+    {
+        for (auto& s : sequences)
+            s.updateMatchedPairs();
+
+        return std::make_shared<const std::vector<juce::MidiMessageSequence>> (std::move (sequences));
+    }
+}
+
 MidiNode::MidiNode (std::vector<juce::MidiMessageSequence> sequences,
                     MidiList::TimeBase tb,
                     juce::Range<int> midiChannelNumbers,
@@ -23,8 +34,29 @@ MidiNode::MidiNode (std::vector<juce::MidiMessageSequence> sequences,
                     ProcessState& processStateToUse,
                     EditItemID editItemIDToUse,
                     std::function<bool()> shouldBeMuted)
+    : MidiNode (createMatchedSharedMidiSequences (std::move (sequences)),
+                tb,
+                midiChannelNumbers,
+                useMPE,
+                editTimeRange,
+                liveClipLevel,
+                processStateToUse,
+                editItemIDToUse,
+                std::move (shouldBeMuted))
+{
+}
+
+MidiNode::MidiNode (std::shared_ptr<const std::vector<juce::MidiMessageSequence>> matchedSequences,
+                    MidiList::TimeBase tb,
+                    juce::Range<int> midiChannelNumbers,
+                    bool useMPE,
+                    juce::Range<double> editTimeRange,
+                    LiveClipLevel liveClipLevel,
+                    ProcessState& processStateToUse,
+                    EditItemID editItemIDToUse,
+                    std::function<bool()> shouldBeMuted)
     : TracktionEngineNode (processStateToUse),
-      ms (std::move (sequences)),
+      ms (std::move (matchedSequences)),
       timeBase (tb),
       channelNumbers (midiChannelNumbers),
       useMPEChannelMode (useMPE),
@@ -38,9 +70,7 @@ MidiNode::MidiNode (std::vector<juce::MidiMessageSequence> sequences,
 
     // -1 from the channel numbers end here as Range end is exclusive
     jassert (channelNumbers.getStart() > 0 && (channelNumbers.getEnd() - 1) <= 16);
-
-    for (auto& s : ms)
-        s.updateMatchedPairs();
+    jassert (ms != nullptr);
 
     controllerMessagesScratchBuffer.ensureStorageAllocated (32);
 }
@@ -77,8 +107,8 @@ void MidiNode::process (ProcessContext& pc)
     if (shouldBeMutedDelegate && shouldBeMutedDelegate())
         return;
 
-    if (ms.size() > 0 && timelineRange.getStart() < lastStart)
-        if (++currentSequence >= ms.size())
+    if (ms->size() > 0 && timelineRange.getStart() < lastStart)
+        if (++currentSequence >= ms->size())
             currentSequence = 0;
 
     lastStart = timelineRange.getStart();
@@ -96,7 +126,7 @@ void MidiNode::process (ProcessContext& pc)
 
         processSection (pc,
                         { sectionEditTime.getStart().inBeats(), sectionEditTime.getEnd().inBeats() },
-                        secondsPerBeat, ms[currentSequence]);
+                        secondsPerBeat, (*ms)[currentSequence]);
     }
     else
     {
@@ -109,14 +139,14 @@ void MidiNode::process (ProcessContext& pc)
 
         processSection (pc,
                         { sectionEditTime.getStart().inSeconds(), sectionEditTime.getEnd().inSeconds() },
-                        1.0, ms[currentSequence]);
+                        1.0, (*ms)[currentSequence]);
     }
 }
 
 void MidiNode::processSection (Node::ProcessContext& pc,
                                juce::Range<double> sectionEditRange,
                                double secondsPerTimeBase,
-                               juce::MidiMessageSequence& sequence)
+                               const juce::MidiMessageSequence& sequence)
 {
     if (sectionEditRange.isEmpty()
         || sectionEditRange.getEnd() <= editRange.getStart()
