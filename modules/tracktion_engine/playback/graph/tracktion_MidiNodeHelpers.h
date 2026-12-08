@@ -26,7 +26,7 @@ namespace MidiNodeHelpers
     }
 
     inline void createMessagesForTime (MidiMessageArray& destBuffer,
-                                       juce::MidiMessageSequence& sourceSequence,
+                                       const juce::MidiMessageSequence& sourceSequence,
                                        double time,
                                        juce::Range<int> channelNumbers,
                                        LiveClipLevel& clipLevel,
@@ -51,8 +51,11 @@ namespace MidiNodeHelpers
             {
                 controllerMessagesScratchBuffer.clearQuick();
 
+                // createControllerUpdatesForTime only reads the sequence but isn't declared const in JUCE
+                auto& nonConstSequence = const_cast<juce::MidiMessageSequence&> (sourceSequence);
+
                 for (int i = channelNumbers.getStart(); i < channelNumbers.getEnd(); ++i)
-                    sourceSequence.createControllerUpdatesForTime (i, time, controllerMessagesScratchBuffer);
+                    nonConstSequence.createControllerUpdatesForTime (i, time, controllerMessagesScratchBuffer);
 
                 for (auto& m : controllerMessagesScratchBuffer)
                     destBuffer.addMidiMessage (m, 0.0001, midiSourceID);
