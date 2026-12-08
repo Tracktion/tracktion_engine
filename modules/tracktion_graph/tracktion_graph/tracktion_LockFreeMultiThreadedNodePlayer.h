@@ -309,6 +309,7 @@ public:
 private:
     //==============================================================================
     std::atomic<size_t> numThreadsToUse { std::max ((size_t) 0, (size_t) std::thread::hardware_concurrency() - 1) };
+    size_t numThreadsCreated = 0; // Only used on the control thread
     juce::Range<int64_t> referenceSampleRange;
     choc::buffer::FrameCount numSamplesToProcess = 0;
     std::atomic<bool> threadsShouldExit { false }, useMemoryPool { false }, disableLatencyComp { false };
