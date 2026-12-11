@@ -118,6 +118,7 @@ TEST_SUITE("tracktion_engine")
         REQUIRE (sinFile != nullptr);
 
         auto rootDir = juce::File::createTempFile ({});
+        const juce::ScopeGuard cleanup { [&rootDir] { rootDir.deleteRecursively (false); } };
         auto editFile = rootDir.getChildFile ("Session").getChildFile ("Session.tracktionedit");
         auto audioFile = editFile.getSiblingFile ("Recorded").getChildFile ("take.wav");
         REQUIRE (audioFile.getParentDirectory().createDirectory());
@@ -136,7 +137,8 @@ TEST_SUITE("tracktion_engine")
                                         { .time = { 0_tp, 1_tp } },
                                         DeleteExistingClips::no);
             REQUIRE (clip != nullptr);
-            REQUIRE (clip->getSourceFileReference().source.get() == "Recorded/take.wav");
+            REQUIRE (clip->getSourceFileReference().source.get()
+                        == juce::String ("Recorded") + juce::File::getSeparatorString() + "take.wav");
             REQUIRE (test_utilities::saveEditSync (*edit));
             editState = edit->state.createCopy();
         }
@@ -167,6 +169,14 @@ TEST_SUITE("tracktion_engine")
             CHECK (edit->editFileRetriever() == juce::File());
         }
 
+        SUBCASE ("An empty Edit file is the same as the overload without one")
+        {
+            auto edit = loadEditFromState (engine, editState, juce::File());
+            REQUIRE (edit != nullptr);
+            CHECK (edit->editFileRetriever() == juce::File());
+            CHECK (! getClip (*edit)->getAudioFile().isValid());
+        }
+
         SUBCASE ("loadEditFromFile behaves the same as loading the state with its file")
         {
             auto edit = loadEditFromFile (engine, editFile);
@@ -174,8 +184,6 @@ TEST_SUITE("tracktion_engine")
             CHECK (edit->editFileRetriever() == editFile);
             CHECK (getClip (*edit)->getAudioFile().isValid());
         }
-
-        rootDir.deleteRecursively (false);
     }
 }
 

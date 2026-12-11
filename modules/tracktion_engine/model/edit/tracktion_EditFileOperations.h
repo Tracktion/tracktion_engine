@@ -65,6 +65,8 @@ std::unique_ptr<Edit> loadEditFromState (Engine&, const juce::ValueTree&,
     The Edit's editFileRetriever returns editFile, so clip sources stored relative to it are
     resolved as the Edit loads. Use this when the state came from (or will be saved to) a file,
     e.g. to restore a snapshot of a saved Edit. The file doesn't have to exist.
+    An empty editFile behaves like the overload without one: the Edit finds its file
+    from its ProjectItem.
 */
 std::unique_ptr<Edit> loadEditFromState (Engine&, const juce::ValueTree&, const juce::File& editFile,
                                          Edit::EditRole role = Edit::EditRole::forEditing,
