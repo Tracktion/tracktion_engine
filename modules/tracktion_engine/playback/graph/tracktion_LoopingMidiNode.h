@@ -70,6 +70,8 @@ public:
 
 private:
     //==============================================================================
+    friend struct LoopingMidiNodeTestAccess;
+
     std::unique_ptr<GeneratorAndNoteList> generatorAndNoteList;
     juce::Range<int> channelNumbers;
     bool useMPEChannelMode;

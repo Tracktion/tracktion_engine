@@ -1160,6 +1160,7 @@ public:
                           const GrooveTemplate* groove_,
                           float grooveStrength_)
         : sequences (std::move (sequencesToUse)),
+          rawSequencesHash (std::hash<std::vector<juce::MidiMessageSequence>>{} (sequences)),
           editRange (editRangeToUse),
           loopRange (loopRangeToUse),
           offset (offsetToUse),
@@ -1170,9 +1171,15 @@ public:
         assert (sequences.size() > 0);
     }
 
+    /** Initialises the generator.
+        If previous is the one this is replacing and it plays the same sequences with the same
+        properties, its generator is used rather than creating a new one. The ActiveNoteList and
+        dynamic offset passed in must then be the ones previous uses, as its generator refers to them.
+    */
     void initialise (std::shared_ptr<ActiveNoteList> noteListToUse,
                      bool clipPropertiesHaveChanged, size_t lastSequencesHash,
-                     std::shared_ptr<BeatDuration> dynamicOffsetBeatsToUse)
+                     std::shared_ptr<BeatDuration> dynamicOffsetBeatsToUse,
+                     const GeneratorAndNoteList* previous)
     {
         if (isInitialised())
             return;
@@ -1182,6 +1189,26 @@ public:
         shouldCreateMessagesForTime = noteListToUse == nullptr;
         activeNoteList = noteListToUse ? std::move (noteListToUse)
                                        : std::make_shared<ActiveNoteList>();
+        controllerMessagesScratchBuffer.ensureStorageAllocated (32);
+
+        // Only the message thread sets these fields of previous, so they're safe to read while it's playing.
+        // The old and new graphs never process at the same time, so they can share the generator
+        if (previous != nullptr
+            && previous->isInitialised()
+            && previous->generator != nullptr
+            && rawSequencesHash == previous->rawSequencesHash
+            && hasSameContentAs (*previous))
+        {
+            jassert (activeNoteList == previous->activeNoteList);
+            jassert (dynamicOffsetBeats == previous->dynamicOffsetBeats);
+            jassert (! clipPropertiesHaveChanged && lastSequencesHash == previous->sequencesHash);
+
+            generator = previous->generator;
+            sequencesHash = previous->sequencesHash;
+            sequences.clear();
+            initialised = true;
+            return;
+        }
 
         const EditBeatRange clipRangeRaw { editRange.getStart().inBeats(), editRange.getEnd().inBeats() };
         const ClipBeatRange loopRangeRaw { loopRange.getStart().inBeats(), loopRange.getEnd().inBeats() };
@@ -1198,10 +1225,9 @@ public:
                                                                              std::move (quantisation), std::move (groove), grooveStrength);
         auto loopedGenerator = std::make_unique<LoopedMidiEventGenerator> (std::move (cachingGenerator),
                                                                            activeNoteList, clipRangeRaw, loopRangeRaw);
-        generator = std::make_unique<OffsetMidiEventGenerator> (std::move (loopedGenerator),
+        generator = std::make_shared<OffsetMidiEventGenerator> (std::move (loopedGenerator),
                                                                 offset.inBeats(), dynamicOffsetBeats);
 
-        controllerMessagesScratchBuffer.ensureStorageAllocated (32);
         initialised = true;
     }
 
@@ -1415,12 +1441,19 @@ public:
         return initialised;
     }
 
+    /** Returns the generator in use, which might be shared with the one this replaced. */
+    const MidiGenerator* getGenerator() const
+    {
+        return generator.get();
+    }
+
 private:
     std::shared_ptr<ActiveNoteList> activeNoteList;
-    std::unique_ptr<MidiGenerator> generator;
+    std::shared_ptr<MidiGenerator> generator;
     std::shared_ptr<BeatDuration> dynamicOffsetBeats;
 
     std::vector<juce::MidiMessageSequence> sequences;
+    const size_t rawSequencesHash;
     size_t sequencesHash = 0;
     const BeatRange editRange, loopRange;
     const BeatDuration offset;
@@ -1529,6 +1562,7 @@ void LoopingMidiNode::prepareToPlay (const tracktion::graph::PlaybackInitialisat
     std::shared_ptr<ActiveNoteList> activeNoteList;
     bool clipPropertiesHaveChanged = false;
     size_t lastSequencesHash = 0;
+    const GeneratorAndNoteList* oldGeneratorAndNoteList = nullptr;
 
     if (auto oldNode = findNodeWithIDIfNonZero<LoopingMidiNode> (info.nodeGraphToReplace, getNodeProperties().nodeID))
     {
@@ -1537,9 +1571,11 @@ void LoopingMidiNode::prepareToPlay (const tracktion::graph::PlaybackInitialisat
         clipPropertiesHaveChanged = ! generatorAndNoteList->hasSameContentAs (*oldNode->generatorAndNoteList);
         lastSequencesHash = oldNode->generatorAndNoteList->getSequencesHash();
         dynamicOffsetBeats = oldNode->dynamicOffsetBeats;
+        oldGeneratorAndNoteList = oldNode->generatorAndNoteList.get();
     }
 
-    generatorAndNoteList->initialise (activeNoteList, clipPropertiesHaveChanged, lastSequencesHash, dynamicOffsetBeats);
+    generatorAndNoteList->initialise (activeNoteList, clipPropertiesHaveChanged, lastSequencesHash, dynamicOffsetBeats,
+                                      oldGeneratorAndNoteList);
 }
 
 bool LoopingMidiNode::isReadyToProcess()
