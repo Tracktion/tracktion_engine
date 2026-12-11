@@ -254,6 +254,7 @@ TEST_SUITE ("tracktion_graph")
             }
         }
     }
+
     TEST_CASE ("LockFreeObject: tryTakeRetiredNonRealTime")
     {
         LockFreeObject<int> object;
