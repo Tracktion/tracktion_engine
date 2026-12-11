@@ -116,8 +116,13 @@ void synchroniseEditPosition (Edit& edit, const juce::AudioPlayHead::CurrentPosi
                      auto timeSigSetting = tempoSequence.getTimeSig (0);
 
                      tempoSetting->setBpm (newBpm);
-                     timeSigSetting->numerator = newNumerator;
-                     timeSigSetting->denominator = newDenominator;
+
+                     // Some hosts report 0/0 when they have no time signature
+                     if (newNumerator > 0 && newDenominator > 0)
+                     {
+                         timeSigSetting->numerator = newNumerator;
+                         timeSigSetting->denominator = newDenominator;
+                     }
                  }
             });
         }

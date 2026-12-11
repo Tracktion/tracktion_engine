@@ -43,11 +43,18 @@ juce::String TimeSigSetting::getStringTimeSig() const
 
 void TimeSigSetting::setStringTimeSig (const juce::String& s)
 {
-    if (s.containsChar ('/'))
-    {
-        numerator = s.upToFirstOccurrenceOf ("/", false, false).trim().getIntValue();
-        denominator = s.fromLastOccurrenceOf ("/", false, false).trim().getIntValue();
-    }
+    if (! s.containsChar ('/'))
+        return;
+
+    const auto newNumerator = s.upToFirstOccurrenceOf ("/", false, false).trim().getIntValue();
+    const auto newDenominator = s.fromLastOccurrenceOf ("/", false, false).trim().getIntValue();
+
+    // A time signature needs at least one beat in a bar and a note value for it
+    if (newNumerator < 1 || newDenominator < 1)
+        return;
+
+    numerator = newNumerator;
+    denominator = newDenominator;
 }
 
 void TimeSigSetting::removeFromEdit()

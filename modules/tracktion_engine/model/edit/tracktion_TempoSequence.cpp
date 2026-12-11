@@ -922,6 +922,34 @@ TEST_SUITE ("tracktion_engine")
         }
     }
 
+    TEST_CASE ("TimeSigSetting: setStringTimeSig ignores time signatures without a numerator or denominator")
+    {
+        auto edit = Edit::createSingleTrackEdit (*Engine::getEngines().getFirst());
+        auto timeSig = edit->tempoSequence.getTimeSig (0);
+        REQUIRE (timeSig != nullptr);
+
+        timeSig->setStringTimeSig ("7/8");
+        CHECK_EQ (timeSig->getStringTimeSig(), "7/8");
+
+        timeSig->setStringTimeSig (" 6 / 4 ");
+        CHECK_EQ (timeSig->getStringTimeSig(), "6/4");
+
+        for (auto invalid : { "0/0", "4/0", "0/4", "4/", "/4", "/", "4/x", "x/4", "-3/4", "3/-4", "5", "" })
+        {
+            CAPTURE (invalid);
+            timeSig->setStringTimeSig (invalid);
+            CHECK_EQ (timeSig->getStringTimeSig(), "6/4");
+        }
+
+        // A denominator of 0 from elsewhere, e.g. a loaded Edit, doesn't reach the sequence
+        timeSig->denominator = 0;
+        auto pos = createPosition (edit->tempoSequence);
+        pos.set (1_tp);
+        CHECK_GT (pos.getTimeSignature().denominator, 0);
+        CHECK (std::isfinite (pos.getPPQTimeOfBarStart()));
+        CHECK (std::isfinite (pos.addBars (1).inSeconds()));
+    }
+
     TEST_CASE ("TempoSequence: Modification tests")
     {
         using namespace std::literals;

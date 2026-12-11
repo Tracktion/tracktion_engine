@@ -519,6 +519,13 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
     assert (timeSigs[0].startBeat == BeatPosition());
     assert (keys[0].startBeat == BeatPosition());
 
+    // A time signature with no beats or no note value has no bar length
+    for (auto& timeSig : timeSigs)
+    {
+        timeSig.numerator = std::max (1, timeSig.numerator);
+        timeSig.denominator = std::max (1, timeSig.denominator);
+    }
+
     // Find the beats with changes
     std::vector<BeatPosition> beatsWithChanges;
     beatsWithChanges.reserve (tempos.size() + timeSigs.size() + keys.size());
