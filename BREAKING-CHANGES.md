@@ -3,6 +3,17 @@
 ___
 
 ### Change
+With `tempo::LengthOfOneBeat::isAlwaysACrotchet` (`EngineBehaviour::lengthOfOneBeatDependsOnTimeSignature()` returning false), a bar is now `numerator` divisions of the time signature long, `BarsAndBeats::beats` counts those divisions and PPQ counts quarter notes, whatever the denominator. `tempo::Sequence::hash()` now differs between the two modes.
+
+#### Possible Issues
+In that mode, in time signatures whose denominator isn't 4, bar numbers, `BarsAndBeats`, `addBars` and the PPQ positions given to plugins all change: a bar of 7/8 at 120 BPM is 1.75s (3.5 beats) rather than 3.5s (7 beats), and the PPQ there is 3.5 rather than 1.75. Beats and times don't change, so clips and notes stay where they are. Nothing changes with `dependsOnTimeSignature` (the default), and its hash is the same as before.
+
+#### Rationale
+The mode was only meant to change the length of a beat, but bars and PPQ were worked out as if each of the time signature's divisions were a beat, so a bar of 7/8 was as long as a bar of 7/4 and PPQ was wrong under any reading of "beat".
+
+___
+
+### Change
 A time signature change now always starts a new bar, cutting the bar before it short if it isn't on a barline. `tempo::Sequence::Position::addBars` moves to the same beat of another bar, rather than adding the current bar's length for each one.
 
 #### Possible Issues
