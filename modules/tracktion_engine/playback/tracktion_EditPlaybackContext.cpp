@@ -204,6 +204,9 @@ struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
 
     void setNode (std::unique_ptr<Node> node, double sampleRate, int blockSize)
     {
+        // The timer started below frees retired graphs on the message thread,
+        // so this has to run there too or the two could run concurrently
+        TRACKTION_ASSERT_MESSAGE_THREAD
         jassert (sampleRate > 0.0);
         jassert (blockSize > 0);
         nodeSampleRate = sampleRate;
@@ -216,9 +219,7 @@ struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
             latencySamples = currentNode->getNodeProperties().latencyNumSamples;
 
         // Once the audio thread swaps the new graph in, the previous one is retired
-        // but nothing frees it until the next graph is set, so free it from the timer.
-        // That runs on the message thread so can't run concurrently with this
-        TRACKTION_ASSERT_MESSAGE_THREAD
+        // but nothing frees it until the next graph is set, so free it from the timer
         startTimerHz (2);
     }
 
