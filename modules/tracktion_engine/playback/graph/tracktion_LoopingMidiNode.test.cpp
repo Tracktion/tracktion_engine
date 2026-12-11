@@ -106,6 +106,15 @@ namespace looping_midi_test_helpers
     }
 } // namespace looping_midi_test_helpers
 
+/** Lets the tests see which generator a node plays. */
+struct LoopingMidiNodeTestAccess
+{
+    static const void* getGenerator (const LoopingMidiNode& node)
+    {
+        return node.generatorAndNoteList->getGenerator();
+    }
+};
+
 TEST_SUITE ("tracktion_engine")
 {
 
@@ -600,9 +609,12 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
                     .replace ("BS", juce::String (ts.blockSize))
                     .replace ("RND", ts.randomiseBlockSizes ? "Y" : "N").toStdString());
 
-        // Plays the clip with notes in firstSequence, then replaces the graph with one with notes in
-        // secondSequence (or none) at 6.2 beats, in the middle of a note, and plays the rest
-        auto play = [&] (int firstNoteNumber, std::optional<int> secondNoteNumber)
+        // Plays the clip with notes starting at firstNoteNumber, then replaces the graph with one with notes
+        // starting at secondNoteNumber (or doesn't) at 6.2 beats, in the middle of a note, and plays the rest.
+        // onSwap is called with the playing node and the one replacing it, once that has been initialised
+        using OnSwap = std::function<void (const LoopingMidiNode&, const LoopingMidiNode&)>;
+
+        auto play = [&] (int firstNoteNumber, std::optional<int> secondNoteNumber, OnSwap onSwap = {})
         {
             tracktion::graph::PlayHead playHead;
             playHead.setScrubbingBlockLength (timeToSample (0.08, ts.sampleRate));
@@ -619,7 +631,10 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
                                                           QuantisationType(), nullptr, 0.0f);
             };
 
-            graph::test_utilities::TestProcess<TracktionNodePlayer> testProcess (std::make_unique<TracktionNodePlayer> (createNode (firstNoteNumber), processState,
+            auto firstNode = createNode (firstNoteNumber);
+            const auto& firstNodeRef = *firstNode;
+
+            graph::test_utilities::TestProcess<TracktionNodePlayer> testProcess (std::make_unique<TracktionNodePlayer> (std::move (firstNode), processState,
                                                                                                                         ts.sampleRate, ts.blockSize,
                                                                                                                         getPoolCreatorFunction (ThreadPoolStrategy::realTime)),
                                                                                  ts, 0, duration, false);
@@ -629,7 +644,15 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
             testProcess.process (swapSample);
 
             if (secondNoteNumber)
-                testProcess.setNode (createNode (*secondNoteNumber));
+            {
+                auto secondNode = createNode (*secondNoteNumber);
+                const auto& secondNodeRef = *secondNode;
+                testProcess.setNode (std::move (secondNode));
+
+                // The first node is still the one playing until the next block is processed
+                if (onSwap)
+                    onSwap (firstNodeRef, secondNodeRef);
+            }
 
             return std::pair { testProcess.processAll(), swapSample };
         };
@@ -637,7 +660,15 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
         // An unchanged rebuild plays the same as no rebuild
         {
             const auto [uninterrupted, swapSample] = play (60, std::nullopt);
-            const auto [rebuilt, unused] = play (60, 60);
+            int numSwaps = 0;
+            const auto [rebuilt, unused] = play (60, 60, [&] (auto& playing, auto& replacement)
+                                                         {
+                                                             ++numSwaps;
+                                                             REQUIRE (LoopingMidiNodeTestAccess::getGenerator (playing) != nullptr);
+                                                             CHECK (LoopingMidiNodeTestAccess::getGenerator (replacement)
+                                                                      == LoopingMidiNodeTestAccess::getGenerator (playing));
+                                                         });
+            CHECK_EQ (numSwaps, 1);
             juce::ignoreUnused (swapSample, unused);
 
             CHECK_GT (uninterrupted->midi.getNumEvents(), 0);
@@ -658,7 +689,15 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
 
         // A rebuild with changed notes stops notes no longer playing
         {
-            const auto [rebuilt, swapSample] = play (60, 72);
+            int numSwaps = 0;
+            const auto [rebuilt, swapSample] = play (60, 72, [&] (auto& playing, auto& replacement)
+                                                             {
+                                                                 ++numSwaps;
+                                                                 REQUIRE (LoopingMidiNodeTestAccess::getGenerator (replacement) != nullptr);
+                                                                 CHECK (LoopingMidiNodeTestAccess::getGenerator (replacement)
+                                                                          != LoopingMidiNodeTestAccess::getGenerator (playing));
+                                                             });
+            CHECK_EQ (numSwaps, 1);
 
             // At 6.2 beats, note 64 (from 6 to 6.75 beats) is on and has to be stopped at the swap
             bool noteStoppedAtSwap = false;
