@@ -13,6 +13,7 @@
 #include "../../3rd_party/doctest/tracktion_doctest.hpp"
 #include "../../tracktion_graph/tracktion_graph/tracktion_TestUtilities.h"
 #include "../testing/tracktion_EnginePlayer.h"
+#include "tracktion_PluginScanHelpers.h"
 
 namespace tracktion::inline engine
 {
@@ -641,6 +642,82 @@ TEST_SUITE ("tracktion_engine")
         }
     }
 }
+
+#if ENGINE_UNIT_TESTS_PLUGINS
+TEST_SUITE ("tracktion_engine")
+{
+    TEST_CASE ("PluginScanHelpers: scan time limit")
+    {
+        auto& engine = *Engine::getEngines()[0];
+
+        SUBCASE ("There's no time limit by default")
+        {
+            EngineBehaviour defaultBehaviour;
+            CHECK (defaultBehaviour.getPluginScanTimeoutMs() == 0);
+        }
+
+        SUBCASE ("Waiting for a reply that never comes times out")
+        {
+            PluginScanHelpers::CustomScanner scanner (engine);
+            PluginScanHelpers::PluginScanMasterProcess master (engine);
+            master.launched = true; // Stands in for a child process that never replies
+            master.timeoutMs = 50;
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            CHECK_FALSE (master.waitForReply (1, "Blocked Plugin", found, scanner));
+            CHECK (juce::Time::getMillisecondCounterHiRes() - start >= 50.0);
+            CHECK (master.timedOut);
+            CHECK (found.isEmpty());
+        }
+
+        SUBCASE ("Without a time limit a crash is still a crash, not a time out")
+        {
+            PluginScanHelpers::CustomScanner scanner (engine);
+            PluginScanHelpers::PluginScanMasterProcess master (engine);
+            master.launched = true;
+            master.crashed = true;
+            master.timeoutMs = 0;
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            CHECK_FALSE (master.waitForReply (1, "Crashed Plugin", found, scanner));
+            CHECK_FALSE (master.timedOut);
+        }
+
+        SUBCASE ("A crash before the time limit isn't a time out")
+        {
+            PluginScanHelpers::CustomScanner scanner (engine);
+            PluginScanHelpers::PluginScanMasterProcess master (engine);
+            master.launched = true;
+            master.crashed = true;
+            master.timeoutMs = 10'000;
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            CHECK_FALSE (master.waitForReply (1, "Crashed Plugin", found, scanner));
+            CHECK_FALSE (master.timedOut);
+        }
+
+        SUBCASE ("The child process watchdog only fires if a scan doesn't finish in time")
+        {
+            using Watchdog = PluginScanHelpers::PluginScanChildProcess::Watchdog;
+
+            {
+                juce::WaitableEvent fired;
+                {
+                    Watchdog watchdog (10'000, [&] { fired.signal(); });
+                }
+                CHECK_FALSE (fired.wait (100));
+            }
+
+            {
+                juce::WaitableEvent fired;
+                Watchdog watchdog (20, [&] { fired.signal(); });
+                CHECK (fired.wait (5'000));
+            }
+        }
+    }
+}
+#endif
 
 } // namespace tracktion::inline engine
 

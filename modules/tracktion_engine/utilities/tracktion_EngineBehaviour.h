@@ -92,6 +92,20 @@ public:
     */
     virtual bool canScanPluginsOutOfProcess()                                       { return false; }
 
+    /** The longest time in milliseconds that scanning a single plugin out of process can take.
+
+        Some plugins open a window while they're being created (e.g. a licence or sign-in dialog)
+        and never return until it's dismissed, so a scan stops at that plugin. If this returns a
+        value greater than 0, a plugin taking longer than this is logged as having failed and added
+        to the KnownPluginList's blacklist, just like one that crashed, the scanning process is
+        killed and the scan moves on to the next plugin in a new process. Unlike a crash, a plugin
+        that times out isn't retried.
+
+        The default of 0 means there is no limit. Only used if canScanPluginsOutOfProcess()
+        returns true.
+    */
+    virtual int getPluginScanTimeoutMs()                                            { return 0; }
+
     //==============================================================================
     // Playback settings
 

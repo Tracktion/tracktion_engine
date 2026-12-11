@@ -22,7 +22,9 @@ struct CustomScanner;
 //==============================================================================
 struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
 {
-    PluginScanMasterProcess (Engine& e) : engine (e) {}
+    PluginScanMasterProcess (Engine& e)
+        : timeoutMs (e.getEngineBehaviour().getPluginScanTimeoutMs()), engine (e)
+    {}
 
     bool ensureChildProcessLaunched()
     {
@@ -55,6 +57,9 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
         m.setAttribute ("type", format.getName());
         m.setAttribute ("file", fileOrIdentifier);
 
+        if (timeoutMs > 0)
+            m.setAttribute ("timeoutMs", timeoutMs);
+
         return sendMessageToWorker (createScanMessage (m));
     }
 
@@ -66,16 +71,31 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
         juce::ignoreUnused (fileOrIdentifier);
       #endif
 
-        auto start = juce::Time::getCurrentTime();
+        // The wall clock moves on while the computer is asleep or if it is changed, which isn't
+        // time the plugin has had, so add up the time between polls and limit what one can add
+        constexpr double maxMsPerPoll = 200.0;
+        auto lastPoll = juce::Time::getMillisecondCounterHiRes();
+        double elapsedMs = 0.0;
 
         for (;;)
         {
             auto reply = findReply (requestID);
 
-            auto elapsed = juce::Time::getCurrentTime() - start;
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            elapsedMs += juce::jlimit (0.0, maxMsPerPoll, now - lastPoll);
+            lastPoll = now;
+            const auto elapsed = juce::RelativeTime::milliseconds (juce::roundToInt (elapsedMs));
 
             if (reply == nullptr || ! reply->hasTagName ("FOUND"))
             {
+                // Checked before crashes, as the child process terminates itself after the same time
+                if (timeoutMs > 0 && elapsedMs >= timeoutMs)
+                {
+                    TRACKTION_LOG_ERROR ("Plugin scan timed out after " + elapsed.getDescription() + ":  " + fileOrIdentifier);
+                    timedOut = true;
+                    return false;
+                }
+
                 if (crashed)
                 {
                     TRACKTION_LOG_ERROR ("Plugin crashed:  " + fileOrIdentifier);
@@ -131,7 +151,12 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
         crashed = true;
     }
 
-    volatile bool launched = false, crashed = false;
+    volatile bool launched = false, crashed = false, timedOut = false;
+
+    /** The longest a single plugin can take to scan, or 0 for no limit.
+        @see EngineBehaviour::getPluginScanTimeoutMs
+    */
+    int timeoutMs = 0;
 
 private:
     Engine& engine;
@@ -187,8 +212,44 @@ struct PluginScanChildProcess  : public juce::ChildProcessWorker,
         std::exit (0);
     }
 
-    void handleScanMessage (int requestID, const juce::String& formatName, const juce::String& fileOrIdentifier)
+    /** Calls a function if it isn't destroyed within a time limit. */
+    struct Watchdog  : private juce::Thread
     {
+        Watchdog (int timeoutMsToUse, std::function<void()> onTimeoutToUse)
+            : juce::Thread ("Plugin scan watchdog"),
+              timeoutMs (timeoutMsToUse), onTimeout (std::move (onTimeoutToUse))
+        {
+            startThread();
+        }
+
+        ~Watchdog() override
+        {
+            finished.signal();
+            stopThread (-1);
+        }
+
+    private:
+        const int timeoutMs;
+        std::function<void()> onTimeout;
+        juce::WaitableEvent finished;
+
+        void run() override
+        {
+            if (! finished.wait (timeoutMs))
+                onTimeout();
+        }
+    };
+
+    void handleScanMessage (int requestID, const juce::String& formatName, const juce::String& fileOrIdentifier,
+                            int timeoutMs = 0)
+    {
+        // A plugin can block this thread indefinitely (e.g. with a modal licence dialog), which also
+        // stops the message thread handling the coordinator's kill message, so exit from another thread
+        std::unique_ptr<Watchdog> watchdog;
+
+        if (timeoutMs > 0)
+            watchdog = std::make_unique<Watchdog> (timeoutMs, [] { juce::Process::terminate(); });
+
         juce::XmlElement result ("FOUND");
         result.setAttribute ("id", requestID);
 
@@ -216,7 +277,8 @@ struct PluginScanChildProcess  : public juce::ChildProcessWorker,
         if (xml.hasTagName ("SCAN"))
             handleScanMessage (xml.getIntAttribute ("id"),
                                xml.getStringAttribute ("type"),
-                               xml.getStringAttribute ("file"));
+                               xml.getStringAttribute ("file"),
+                               xml.getIntAttribute ("timeoutMs"));
     }
 
 private:
@@ -314,6 +376,14 @@ struct CustomScanner  : public juce::KnownPluginList::CustomScanner
                     if (masterProcess->waitForReply (requestID, fileOrIdentifier, result, *this))
                         return true;
 
+                    // A plugin that times out would just time out again, so don't retry it.
+                    // Start the next plugin in a new process as this one may never respond.
+                    if (masterProcess->timedOut)
+                    {
+                        masterProcess.reset();
+                        return false;
+                    }
+
                     // if there's a crash, give it a second chance with a fresh child process,
                     // in case the real culprit was whatever plugin preceded this one.
                     if (masterProcess != nullptr && masterProcess->crashed && ! shouldAbortScan())
@@ -321,11 +391,17 @@ struct CustomScanner  : public juce::KnownPluginList::CustomScanner
                         masterProcess.reset();
                         masterProcess = std::make_unique<PluginScanMasterProcess> (engine);
 
-                        return masterProcess->ensureChildProcessLaunched()
-                                 && ! shouldAbortScan()
-                                 && masterProcess->sendScanRequest (format, fileOrIdentifier, requestID)
-                                 && ! shouldAbortScan()
-                                 && masterProcess->waitForReply (requestID, fileOrIdentifier, result, *this);
+                        const bool succeeded = masterProcess->ensureChildProcessLaunched()
+                                                 && ! shouldAbortScan()
+                                                 && masterProcess->sendScanRequest (format, fileOrIdentifier, requestID)
+                                                 && ! shouldAbortScan()
+                                                 && masterProcess->waitForReply (requestID, fileOrIdentifier, result, *this);
+
+                        // As above, the next plugin mustn't be sent to a process that has timed out
+                        if (masterProcess->timedOut)
+                            masterProcess.reset();
+
+                        return succeeded;
                     }
                 }
 
