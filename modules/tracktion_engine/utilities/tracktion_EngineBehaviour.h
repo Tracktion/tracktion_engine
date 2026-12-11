@@ -101,6 +101,9 @@ public:
 
     /// Called when a ModifierList finds a state whose type isCustomModifierType returned true for.
     /// Should return a new Modifier subclass for the state. The ModifierList calls initialise on it.
+    /// The Modifier has to use the state it is given: a parameter's assignment to it is stored with
+    /// that state's type, which isCustomModifierType has to return true for. One that uses a
+    /// different state is discarded.
     virtual Modifier::Ptr createCustomModifier (Edit&, const juce::ValueTree&)      { return {}; }
 
     //==============================================================================

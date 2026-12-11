@@ -321,8 +321,9 @@ Modifier* ModifierList::createNewObject (const juce::ValueTree& v)
         else if (v.hasType (IDs::MIDITRACKER))            m = new MIDITrackerModifier (edit, v);
         else                                              m = edit.engine.getEngineBehaviour().createCustomModifier (edit, v);
 
-        // isCustomModifierType returned true for a type createCustomModifier couldn't create
-        if (m == nullptr)
+        // isCustomModifierType returned true for a type createCustomModifier couldn't create,
+        // or it created a Modifier that doesn't use the state it was given
+        if (m == nullptr || m->state != v)
         {
             jassertfalse;
             return nullptr;
