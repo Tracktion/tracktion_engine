@@ -651,6 +651,10 @@ void EditPlaybackContext::removeInstanceForDevice (InputDevice& device)
 
     for (auto idi : removedInstances)
         (void) idi->stopRecording (params);
+
+    // The device can be deleted before a graph lets go of its instance
+    for (auto idi : removedInstances)
+        idi->detachFromDevice();
 }
 
 void EditPlaybackContext::addWaveInputDeviceInstance (InputDevice& device)

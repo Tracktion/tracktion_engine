@@ -418,6 +418,64 @@ namespace tracktion::inline engine
             edit.reset();
         }
 
+        TEST_CASE ("WaveInputDevice: Removed instance can outlive its track device")
+        {
+            auto& engine = *Engine::getEngines()[0];
+            test_utilities::EnginePlayer player (engine, { .sampleRate = 44100.0, .blockSize = 512, .inputChannels = 0, .outputChannels = 1,
+                                                           .inputNames = {}, .outputNames = {} });
+
+            for (auto type : { InputDevice::DeviceType::trackWaveDevice, InputDevice::DeviceType::trackMidiDevice })
+            {
+                CAPTURE (static_cast<int> (type));
+                auto edit = engine::test_utilities::createTestEdit (engine, 2, Edit::EditRole::forEditing);
+                auto sourceTrack = getAudioTracks (*edit)[0];
+                auto destTrack = getAudioTracks (*edit)[1];
+                REQUIRE (assignTrackAsInput (*destTrack, *sourceTrack, type) != nullptr);
+                edit->dispatchPendingUpdatesSynchronously();
+
+                auto epc = edit->getCurrentPlaybackContext();
+                REQUIRE (epc != nullptr);
+
+                auto device = type == InputDevice::DeviceType::trackWaveDevice
+                                ? static_cast<InputDevice*> (&sourceTrack->getWaveInputDevice())
+                                : static_cast<InputDevice*> (&sourceTrack->getMidiInputDevice());
+
+                // Stands in for a graph object that is destroyed after the graph's last reference
+                // to the source track, which is an order the graph doesn't control
+                InputDeviceInstance::Ptr instance (epc->getInputFor (device));
+                REQUIRE (instance != nullptr);
+
+                // Deleting the target track disables the device, and EditInputDevices then removes
+                // a disabled track device's state, which takes its instance out of the context
+                edit->deleteTrack (destTrack);
+                REQUIRE (! device->isEnabled());
+                auto deviceState = edit->getEditInputDevices().getInstanceStateForInputDevice (*device);
+                deviceState.getParent().removeChild (deviceState, nullptr);
+                REQUIRE (epc->getInputFor (device) == nullptr);
+
+                // The device is disabled and has no instance in the context, so deleting
+                // its track leaves the playback context alone
+                SafeSelectable<AudioTrack> sourceTrackRef (*sourceTrack);
+                edit->deleteTrack (sourceTrack);
+                edit->getUndoManager().clearUndoHistory();
+
+                // Replace the graph twice so the one that referred to the track is destroyed
+                for (int i = 0; i < 2; ++i)
+                {
+                    edit->restartPlayback();
+                    edit->dispatchPendingUpdatesSynchronously();
+                    player.process (4096);
+                }
+
+                REQUIRE (edit->getCurrentPlaybackContext() == epc);
+                REQUIRE (sourceTrackRef == nullptr);
+
+                // The device has gone, so destroying the instance mustn't refer to it
+                REQUIRE (instance->getReferenceCount() == 1);
+                instance = nullptr;
+            }
+        }
+
         TEST_CASE ("WaveInputDevice: Removing an input whilst recording stops the recording")
         {
             auto& engine = *Engine::getEngines()[0];
