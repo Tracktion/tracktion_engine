@@ -121,9 +121,10 @@ TEST_SUITE ("tracktion_engine")
         auto sinFile = graph::test_utilities::getSinFile<juce::WavAudioFormat> (44100.0, 1.0);
         REQUIRE (sinFile != nullptr);
 
-        auto rootDir = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
-                         .getChildFile ("Music/SFRTest_UnsavedEdit");
-        rootDir.deleteRecursively (false);
+        // alwaysUseRelativePaths is set below, so the files can be in the temp folder
+        auto rootDir = juce::File::createTempFile ({});
+        REQUIRE (rootDir.createDirectory());
+        const juce::ScopeGuard cleanup { [&rootDir] { rootDir.deleteRecursively (false); } };
 
         auto editFile = rootDir.getChildFile ("Session/Session.tracktionedit");
         auto recordedFile = rootDir.getChildFile ("Session/Recorded/take.wav");
@@ -147,6 +148,9 @@ TEST_SUITE ("tracktion_engine")
                               clip->getSourceFileReference().getFile());
         };
 
+        // Relative paths are stored with the platform's separator
+        const auto sep = juce::File::getSeparatorString();
+
         for (bool saved : { false, true })
         {
             CAPTURE (saved);
@@ -161,11 +165,11 @@ TEST_SUITE ("tracktion_engine")
             // The stored path must be the same before and after the Edit file exists so
             // Edits saved by hosts keep exactly the same paths as before
             auto [recordedSource, recordedResolved] = insertClip (*edit, recordedFile);
-            CHECK (recordedSource == "Recorded/take.wav");
+            CHECK (recordedSource == juce::String ("Recorded") + sep + "take.wav");
             CHECK (recordedResolved == recordedFile);
 
             auto [sampleSource, sampleResolved] = insertClip (*edit, sampleFile);
-            CHECK (sampleSource == "../Samples/kick.wav");
+            CHECK (sampleSource == juce::String ("..") + sep + "Samples" + sep + "kick.wav");
             CHECK (sampleResolved == sampleFile);
 
             // Saving the Edit later doesn't change where the paths point
@@ -181,8 +185,6 @@ TEST_SUITE ("tracktion_engine")
             edit.reset();
             editFile.deleteFile();
         }
-
-        rootDir.deleteRecursively (false);
     }
 }
 
