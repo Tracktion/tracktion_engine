@@ -30,8 +30,8 @@ namespace tracktion::inline graph {
     contents are never written by this class again. When a subsequent push is
     consumed on the real-time thread, the previous object is retired rather than
     mutated, and ownership of it is handed back to the caller from the next
-    pushNonRealTime call so it can be destroyed once any concurrent readers of
-    it have finished.
+    pushNonRealTime call (or tryTakeRetiredNonRealTime) so it can be destroyed
+    once any concurrent readers of it have finished.
 
     Additionally, you may want to clear the objects e.g. releasing some resource
     they have stored. This can be done with the clear call.
@@ -95,6 +95,49 @@ public:
         }
 
         return replacedObject;
+    }
+
+    /** Takes back an object that has been retired by a retainRealTime call
+        swapping in a newer one, so it can be destroyed without waiting for
+        another pushNonRealTime call.
+        This never blocks: it returns nullptr if the real-time thread currently
+        has access, if there is a pushed object that hasn't been swapped in yet
+        (which is never taken), if nothing has been retired, or if canRelease
+        returns false for the retired object.
+        canRelease is called with a pointer to the retired object whilst the
+        pushing lock is held and should return true only once no other threads
+        can still be reading it. Destroy the returned object after this returns.
+        Only call this from the same non-real-time thread that calls
+        pushNonRealTime and clear.
+    */
+    template<typename CanRelease>
+    [[nodiscard]] std::unique_ptr<ObjectType> tryTakeRetiredNonRealTime (CanRelease&& canRelease)
+    {
+        const std::unique_lock<RealTimeSpinLock> sl (pushingObjectMutex, std::try_to_lock);
+
+        if (! sl.owns_lock())
+            return {};
+
+        // If an object is pending, pendingObjectStorage holds that rather than a retired one
+        if (pendingObject.load() != nullptr || pendingObjectStorage == nullptr)
+            return {};
+
+        if (! canRelease (static_cast<const ObjectType*> (pendingObjectStorage.get())))
+            return {};
+
+        return std::move (pendingObjectStorage);
+    }
+
+    /** Returns true if there is a pushed object that hasn't been swapped in yet,
+        or a retired one that hasn't been handed back. This never blocks, so
+        returns true if it can't tell because the real-time thread has access.
+        Only call this from the same non-real-time thread that calls
+        pushNonRealTime and clear.
+    */
+    [[nodiscard]] bool hasPendingOrRetiredNonRealTime()
+    {
+        const std::unique_lock<RealTimeSpinLock> sl (pushingObjectMutex, std::try_to_lock);
+        return ! sl.owns_lock() || pendingObjectStorage != nullptr;
     }
 
     /** Retains the object for use in a real time thread.

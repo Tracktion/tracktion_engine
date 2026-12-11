@@ -254,6 +254,47 @@ namespace tracktion::inline engine {
 
             tc.stop (false, true);
         }
+
+        TEST_CASE ("The previous graph is freed without another graph being set")
+        {
+            auto& engine = *Engine::getEngines()[0];
+            test_utilities::EnginePlayer player (engine, { .sampleRate = 44100.0, .blockSize = 512, .inputChannels = 0, .outputChannels = 1,
+                                                           .inputNames = {}, .outputNames = {} });
+
+            auto edit = engine::test_utilities::createTestEdit (engine, 1, Edit::EditRole::forEditing);
+            auto& tc = edit->getTransport();
+            auto track = getAudioTracks (*edit)[0];
+
+            // The graph's Nodes hold references to this, so its reference count shows which graphs are alive
+            Plugin::Ptr plugin = edit->getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
+            REQUIRE (plugin != nullptr);
+            track->pluginList.insertPlugin (plugin, 0, nullptr);
+
+            auto processAndDispatch = [&] (int numBlocks)
+            {
+                for (int i = 0; i < numBlocks; ++i)
+                {
+                    player.process (512);
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                }
+            };
+
+            tc.play (false);
+            processAndDispatch (10);
+
+            // Removing the plugin sets a new graph without it, which the audio thread
+            // swaps in, retiring the graph that holds the plugin. The message loop
+            // should then free that with nothing else changing
+            plugin->deleteFromParent();
+            processAndDispatch (75);
+            const auto numRefsAfterDispatching = plugin->getReferenceCount();
+
+            // Freeing the context frees all its graphs, so that's how many references there should be
+            tc.freePlaybackContext();
+            const auto numRefsWithNoGraphs = plugin->getReferenceCount();
+
+            CHECK_EQ (numRefsAfterDispatching, numRefsWithNoGraphs);
+        }
     }
 #endif
 
