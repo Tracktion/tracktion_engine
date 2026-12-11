@@ -536,6 +536,146 @@ TEST_SUITE ("tracktion_engine")
 
         tempDir.deleteRecursively (false);
     }
+
+    TEST_CASE ("WaveAudioClip: setCurrentTake switches between takes")
+    {
+        using namespace comp_manager_test;
+        auto& engine = *Engine::getEngines()[0];
+        auto& pm = engine.getProjectManager();
+
+        auto tempDir = juce::File::createTempFile ({});
+        tempDir.createDirectory();
+
+        auto checkSwitchingTakes = [] (WaveAudioClip& clip, const juce::Array<juce::File>& takeFiles)
+        {
+            const int numTakes = takeFiles.size();
+            REQUIRE (clip.getNumTakes (false) == numTakes);
+            CHECK (clip.getCurrentTake() == 0);
+
+            for (int takeIndex : { 1, 0, 1 })
+            {
+                CAPTURE (takeIndex);
+                clip.setCurrentTake (takeIndex);
+
+                CHECK (clip.getNumTakes (false) == numTakes);
+                CHECK (clip.getCurrentTake() == takeIndex);
+                CHECK (clip.getCompManager().getActiveTakeIndex() == takeIndex);
+                CHECK (clip.getSourceFileReference().getFile() == takeFiles[takeIndex]);
+            }
+        };
+
+        SUBCASE ("File-based takes in an Edit without a Project")
+        {
+            auto editFile = tempDir.getChildFile ("Session").getChildFile ("Session.tracktionedit");
+            auto take1 = writeSinFile (editFile.getSiblingFile ("Recorded").getChildFile ("take_1.wav"), 1.0);
+            auto take2 = writeSinFile (editFile.getSiblingFile ("Recorded").getChildFile ("take_2.wav"), 2.0);
+            REQUIRE (take1.existsAsFile());
+            REQUIRE (take2.existsAsFile());
+
+            auto edit = createEmptyEdit (engine, editFile);
+            REQUIRE (saveEditWithTakes (*edit, { take1, take2 }));
+            REQUIRE (getProjectForEdit (*edit) == nullptr);
+
+            auto clip = getFirstWaveClip (*edit);
+            REQUIRE (clip != nullptr);
+            REQUIRE_FALSE (clip->getTakes()[0].isProjectItemID());
+            checkSwitchingTakes (*clip, { take1, take2 });
+        }
+
+        SUBCASE ("Takes that share a source file")
+        {
+            auto editFile = tempDir.getChildFile ("Session").getChildFile ("Session.tracktionedit");
+            auto take = writeSinFile (editFile.getSiblingFile ("Recorded").getChildFile ("take_1.wav"), 1.0);
+            REQUIRE (take.existsAsFile());
+
+            auto edit = createEmptyEdit (engine, editFile);
+            REQUIRE (saveEditWithTakes (*edit, { take, take }));
+
+            auto clip = getFirstWaveClip (*edit);
+            REQUIRE (clip != nullptr);
+            REQUIRE (clip->getNumTakes (false) == 2);
+
+            // The source can't say which of the two takes is current, so the clip has to remember
+            for (int takeIndex : { 1, 0, 1 })
+            {
+                CAPTURE (takeIndex);
+                clip->setCurrentTake (takeIndex);
+
+                CHECK (clip->getNumTakes (false) == 2);
+                CHECK (clip->getCurrentTake() == takeIndex);
+                CHECK (clip->getCompManager().getActiveTakeIndex() == takeIndex);
+                CHECK (clip->getSourceFileReference().getFile() == take);
+            }
+        }
+
+        // The cases below worked before file-based takes without a Project were supported,
+        // so check they're unchanged
+        auto checkProjectTakes = [&] (ProjectType projectType, bool takesAsItems)
+        {
+            auto projectDir = tempDir.getChildFile ("project");
+            REQUIRE (projectDir.createDirectory());
+
+            ProjectManager::TempProject tp (pm, projectType == ProjectType::folderBased ? projectDir
+                                                                                          : projectDir.getChildFile ("project.tracktion"),
+                                            true, projectType);
+            REQUIRE (tp.project != nullptr);
+
+            auto take1 = writeSinFile (projectDir.getChildFile ("Recorded").getChildFile ("take_1.wav"), 1.0);
+            auto take2 = writeSinFile (projectDir.getChildFile ("Recorded").getChildFile ("take_2.wav"), 2.0);
+            REQUIRE (take1.existsAsFile());
+            REQUIRE (take2.existsAsFile());
+
+            auto editItem = tp.project->createNewEdit();
+            REQUIRE (editItem != nullptr);
+
+            auto edit = createEmptyEdit (engine, editItem->getSourceFile());
+            edit->setProjectItemRef (editItem->getProjectItemRef());
+
+            if (takesAsItems)
+            {
+                auto item1 = tp.project->createNewItem (take1, ProjectItem::waveItemType(), "take_1", {}, ProjectItem::Category::recorded, false);
+                auto item2 = tp.project->createNewItem (take2, ProjectItem::waveItemType(), "take_2", {}, ProjectItem::Category::recorded, false);
+                REQUIRE (item1 != nullptr);
+                REQUIRE (item2 != nullptr);
+                edit->ensureNumberOfAudioTracks (1);
+                REQUIRE (test_utilities::saveEditSync (*edit));
+
+                auto clip = insertWaveClip (*getAudioTracks (*edit)[0], "Takes", take1,
+                                            { { 0_tp, TimePosition::fromSeconds (1.0) } },
+                                            DeleteExistingClips::no);
+                REQUIRE (clip != nullptr);
+                clip->addTake (item1->getProjectItemRef());
+                clip->addTake (item2->getProjectItemRef());
+                REQUIRE (clip->getTakes()[0].isProjectItemID());
+                clip->setCurrentTake (0);
+            }
+            else
+            {
+                REQUIRE (saveEditWithTakes (*edit, { take1, take2 }));
+            }
+
+            auto clip = getFirstWaveClip (*edit);
+            REQUIRE (clip != nullptr);
+            checkSwitchingTakes (*clip, { take1, take2 });
+
+            if (takesAsItems)
+            {
+                // Selecting a take whose project item has been deleted removes the take
+                REQUIRE (tp.project->removeProjectItem (clip->getTakes()[1], false));
+                clip->setCurrentTake (1);
+                CHECK (clip->getNumTakes (false) == 1);
+            }
+
+            clip = nullptr;
+            edit.reset();
+        };
+
+        SUBCASE ("Project item takes in a file-based project")      { checkProjectTakes (ProjectType::fileBased, true); }
+        SUBCASE ("File takes in a file-based project")              { checkProjectTakes (ProjectType::fileBased, false); }
+        SUBCASE ("File takes in a folder-based project")            { checkProjectTakes (ProjectType::folderBased, false); }
+
+        tempDir.deleteRecursively (false);
+    }
 }
 
 } // namespace tracktion::inline engine
