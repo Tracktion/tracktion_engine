@@ -93,6 +93,20 @@ public:
     virtual bool canScanPluginsOutOfProcess()                                       { return false; }
 
     //==============================================================================
+    // Modifier related settings:
+
+    /// Should return true for the ValueTree type of any custom Modifier the host creates
+    /// in createCustomModifier. This can be called often so should be quick to execute.
+    virtual bool isCustomModifierType (const juce::Identifier&)                     { return false; }
+
+    /// Called when a ModifierList finds a state whose type isCustomModifierType returned true for.
+    /// Should return a new Modifier subclass for the state. The ModifierList calls initialise on it.
+    /// The Modifier has to use the state it is given: a parameter's assignment to it is stored with
+    /// that state's type, which isCustomModifierType has to return true for. One that uses a
+    /// different state is discarded.
+    virtual Modifier::Ptr createCustomModifier (Edit&, const juce::ValueTree&)      { return {}; }
+
+    //==============================================================================
     // Playback settings
 
     /// You may want to disable auto initialisation of the device manager if you

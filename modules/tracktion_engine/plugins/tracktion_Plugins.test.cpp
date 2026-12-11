@@ -380,6 +380,162 @@ TEST_SUITE ("tracktion_engine")
         const auto halfSecond = TimeDuration::fromSeconds (0.5);
         CHECK (lfo->getValues (halfSecond).size() == (size_t) tracktion::toSamples (halfSecond, sampleRate));
     }
+
+    TEST_CASE ("Custom Modifier types")
+    {
+        // An app can add its own Modifier type through its EngineBehaviour and
+        // adjust the value an assignment uses with getSourceValue
+        static const juce::Identifier constantModifierType ("CONSTANTMODIFIER");
+
+        struct ConstantModifier : public Modifier
+        {
+            ConstantModifier (Edit& e, const juce::ValueTree& v) : Modifier (e, v) {}
+
+            ~ConstantModifier() override
+            {
+                notifyListenersOfDeletion();
+
+                for (auto p : getAutomatableParameters())
+                    p->detachFromCurrentValue();
+
+                deleteAutomatableParameters();
+            }
+
+            using Modifier::initialise;
+            void initialise() override                                  { restoreChangedParametersFromState(); }
+            float getCurrentValue() override                            { return 0.5f; }
+            ProcessingPosition getProcessingPosition() override         { return ProcessingPosition::preFX; }
+            void applyToBuffer (const PluginRenderContext&) override    { ++numBuffersProcessed; }
+            juce::String getName() const override                       { return "Constant"; }
+            juce::String getSelectableDescription() override            { return getName(); }
+
+            struct Assignment : public AutomatableParameter::ModifierAssignment
+            {
+                Assignment (const juce::ValueTree& v, const ConstantModifier& m)
+                    : AutomatableParameter::ModifierAssignment (m.edit, v), modifierID (m.itemID)
+                {
+                }
+
+                bool isForModifierSource (const ModifierSource& source) const override
+                {
+                    if (auto m = dynamic_cast<const ConstantModifier*> (&source))
+                        return m->itemID == modifierID;
+
+                    return false;
+                }
+
+                float getSourceValue (float sourceValue) override
+                {
+                    const auto v = sourceValueOverride.load();
+                    return v >= 0.0f ? v : sourceValue;
+                }
+
+                const EditItemID modifierID;
+                std::atomic<float> sourceValueOverride { -1.0f };
+            };
+
+            AutomatableParameter::ModifierAssignment* createAssignment (const juce::ValueTree& v) override
+            {
+                return new Assignment (v, *this);
+            }
+
+            std::atomic<int> numBuffersProcessed { 0 };
+        };
+
+        struct CustomModifierBehaviour : public EngineBehaviour
+        {
+            bool autoInitialiseDeviceManager() override     { return false; }
+
+            bool isCustomModifierType (const juce::Identifier& type) override
+            {
+                return type == constantModifierType;
+            }
+
+            Modifier::Ptr createCustomModifier (Edit& e, const juce::ValueTree& v) override
+            {
+                if (v.hasType (constantModifierType))
+                    return new ConstantModifier (e, v);
+
+                return {};
+            }
+        };
+
+        // NB: this temporarily becomes Engine::instance; safe here because the engine
+        // TestRunner never calls Engine::getInstance() and other tests use getEngines().
+        Engine engine { juce::String ("tracktion_custom_modifier_test"), nullptr, std::make_unique<CustomModifierBehaviour>() };
+
+        CHECK (ModifierList::isModifier (engine, constantModifierType));
+        CHECK (! ModifierList::isModifier (constantModifierType));
+
+        const juce::TemporaryFile tempFile (".tracktionedit");
+        const auto editFile = tempFile.getFile();
+
+        auto getCurrentNormalisedValue = [] (AutomatableParameter& p)
+        {
+            return p.valueRange.convertTo0to1 (p.getCurrentValue());
+        };
+
+        {
+            auto edit = createEmptyEdit (engine, editFile);
+            edit->ensureNumberOfAudioTracks (1);
+            auto& track = *getAudioTracks (*edit)[0];
+            auto volParam = track.getVolumePlugin()->volParam;
+            volParam->setNormalisedParameter (0.0f, juce::sendNotification);
+
+            // Builds the graph and clears any restart building it leaves pending
+            auto player = test_utilities::createEnginePlayer (*edit, {});
+            process (*player, 0.1s);
+            edit->dispatchPendingUpdatesSynchronously();
+            process (*player, 0.1s);
+
+            // Adding the Modifier while playing has to restart the graph for it to be processed
+            auto mod = track.getModifierList()->insertModifier (juce::ValueTree (constantModifierType), 0, nullptr);
+            auto constantMod = dynamic_cast<ConstantModifier*> (mod.get());
+            REQUIRE (constantMod != nullptr);
+            CHECK_EQ (track.getModifierList()->getModifiers().size(), 1);
+
+            edit->dispatchPendingUpdatesSynchronously();
+            process (*player, 0.1s);
+            CHECK (constantMod->numBuffersProcessed > 0);
+
+            // Assigned, it modulates the parameter
+            auto assignment = volParam->addModifier (*mod);
+            REQUIRE (assignment != nullptr);
+            CHECK (volParam->isAutomationActive());
+
+            edit->dispatchPendingUpdatesSynchronously();
+            process (*player, 0.1s);
+            CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.5f) <= 0.001f);
+
+            // The assignment can change the source value it uses
+            auto constantAssignment = dynamic_cast<ConstantModifier::Assignment*> (assignment.get());
+            REQUIRE (constantAssignment != nullptr);
+            constantAssignment->sourceValueOverride = 0.25f;
+            process (*player, 0.1s);
+            CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.25f) <= 0.001f);
+            constantAssignment->sourceValueOverride = -1.0f;
+
+            player.reset();
+            EditFileOperations (*edit).save (true, true, false);
+        }
+
+        // It survives a save and reload
+        {
+            auto edit = loadEditFromFile (engine, editFile);
+            auto& track = *getAudioTracks (*edit)[0];
+            auto mods = track.getModifierList()->getModifiers();
+            REQUIRE_EQ (mods.size(), 1);
+            CHECK (dynamic_cast<ConstantModifier*> (mods.getFirst().get()) != nullptr);
+
+            auto volParam = track.getVolumePlugin()->volParam;
+            CHECK_EQ (volParam->getAssignments().size(), 1);
+            CHECK (volParam->isAutomationActive());
+
+            auto player = test_utilities::createEnginePlayer (*edit, {});
+            process (*player, 0.1s);
+            CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.5f) <= 0.001f);
+        }
+    }
 }
 
 

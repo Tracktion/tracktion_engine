@@ -247,6 +247,11 @@ bool ModifierList::isModifier (const juce::Identifier& i)
         || i == IDs::RANDOM || i == IDs::MIDITRACKER;
 }
 
+bool ModifierList::isModifier (Engine& engine, const juce::Identifier& i)
+{
+    return isModifier (i) || engine.getEngineBehaviour().isCustomModifierType (i);
+}
+
 juce::ReferenceCountedArray<Modifier> ModifierList::getModifiers() const
 {
     if (! edit.isLoading())
@@ -294,7 +299,7 @@ juce::ReferenceCountedObjectPtr<Modifier> ModifierList::insertModifier (juce::Va
 //==============================================================================
 bool ModifierList::isSuitableType (const juce::ValueTree& v) const
 {
-    return isModifier (v.getType());
+    return isModifier (edit.engine, v.getType());
 }
 
 Modifier* ModifierList::createNewObject (const juce::ValueTree& v)
@@ -314,7 +319,15 @@ Modifier* ModifierList::createNewObject (const juce::ValueTree& v)
         else if (v.hasType (IDs::ENVELOPEFOLLOWER))       m = new EnvelopeFollowerModifier (edit, v);
         else if (v.hasType (IDs::RANDOM))                 m = new RandomModifier (edit, v);
         else if (v.hasType (IDs::MIDITRACKER))            m = new MIDITrackerModifier (edit, v);
-        else                                              jassertfalse;
+        else                                              m = edit.engine.getEngineBehaviour().createCustomModifier (edit, v);
+
+        // isCustomModifierType returned true for a type createCustomModifier couldn't create,
+        // or it created a Modifier that doesn't use the state it was given
+        if (m == nullptr || m->state != v)
+        {
+            jassertfalse;
+            return nullptr;
+        }
 
         m->initialise();
     }

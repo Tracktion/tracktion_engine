@@ -109,6 +109,14 @@ public:
         /** Must return true if this assigment is for the given source. */
         virtual bool isForModifierSource (const ModifierSource&) const = 0;
 
+        /** Gives an assignment to a Modifier a chance to change the Modifier's value before
+            it is mapped through the assignment's offset, value and curve. The default returns
+            it unchanged. N.B. this is called on the audio thread during playback so must be
+            lock-free. It is also called on the message thread, when a parameter is updated to
+            follow its curve, so must be safe to call from both at once.
+        */
+        virtual float getSourceValue (float sourceValue)        { return sourceValue; }
+
         Edit& edit;
         juce::ValueTree state;
         juce::CachedValue<float> value, offset, curve;
