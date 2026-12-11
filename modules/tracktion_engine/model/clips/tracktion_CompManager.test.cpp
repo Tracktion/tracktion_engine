@@ -582,6 +582,32 @@ TEST_SUITE ("tracktion_engine")
             checkSwitchingTakes (*clip, { take1, take2 });
         }
 
+        SUBCASE ("Takes that share a source file")
+        {
+            auto editFile = tempDir.getChildFile ("Session").getChildFile ("Session.tracktionedit");
+            auto take = writeSinFile (editFile.getSiblingFile ("Recorded").getChildFile ("take_1.wav"), 1.0);
+            REQUIRE (take.existsAsFile());
+
+            auto edit = createEmptyEdit (engine, editFile);
+            REQUIRE (saveEditWithTakes (*edit, { take, take }));
+
+            auto clip = getFirstWaveClip (*edit);
+            REQUIRE (clip != nullptr);
+            REQUIRE (clip->getNumTakes (false) == 2);
+
+            // The source can't say which of the two takes is current, so the clip has to remember
+            for (int takeIndex : { 1, 0, 1 })
+            {
+                CAPTURE (takeIndex);
+                clip->setCurrentTake (takeIndex);
+
+                CHECK (clip->getNumTakes (false) == 2);
+                CHECK (clip->getCurrentTake() == takeIndex);
+                CHECK (clip->getCompManager().getActiveTakeIndex() == takeIndex);
+                CHECK (clip->getSourceFileReference().getFile() == take);
+            }
+        }
+
         // The cases below worked before file-based takes without a Project were supported,
         // so check they're unchanged
         auto checkProjectTakes = [&] (ProjectType projectType, bool takesAsItems)

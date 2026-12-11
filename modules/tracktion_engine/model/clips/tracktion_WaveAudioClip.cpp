@@ -324,9 +324,16 @@ void WaveAudioClip::setCurrentTake (int takeIndex)
     // Only takes whose ProjectItemID no longer resolves have been deleted. File-based takes
     // (e.g. those recorded into an Edit without a Project) aren't project items so are kept
     if (mo != nullptr || ! takeSourceRef.isProjectItemID() || getCompManager().isTakeComp (takeIndex))
+    {
         sourceFileReference.setToProjectFileReference (takeSourceRef);
+
+        // Takes can share a source, so the source can't always say which take this is
+        currentTakeIndex = takeIndex;
+    }
     else
+    {
         takesTree.removeChild (take, getUndoManager());
+    }
 
     getCompManager().setActiveTakeIndex (takeIndex);
 }
