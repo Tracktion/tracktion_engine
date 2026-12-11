@@ -159,7 +159,13 @@ AudioTrack::~AudioTrack()
     const bool clearWave = waveInputDevice != nullptr && waveInputDevice->isEnabled();
     const bool clearMidi = midiInputDevice != nullptr && midiInputDevice->isEnabled();
 
-    if (clearWave || clearMidi)
+    // A disabled track device can still have an instance, which mustn't outlive the device
+    auto hasInstance = [epc = edit.getCurrentPlaybackContext()] (InputDevice* d)
+    {
+        return d != nullptr && epc != nullptr && epc->getInputFor (d) != nullptr;
+    };
+
+    if (clearWave || clearMidi || hasInstance (waveInputDevice.get()) || hasInstance (midiInputDevice.get()))
     {
         edit.getTransport().freePlaybackContext();
 

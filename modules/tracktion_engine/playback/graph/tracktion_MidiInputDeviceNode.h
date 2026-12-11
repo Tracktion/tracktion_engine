@@ -34,6 +34,7 @@ public:
 private:
     //==============================================================================
     InputDeviceInstance& instance;
+    const InputDeviceInstance::Ptr instanceRef { &instance }; // Keeps the instance alive for as long as this Node exists
     MidiInputDevice& midiInputDevice;
     const MPESourceID midiSourceID;
     tracktion::graph::PlayHeadState& playHeadState;
