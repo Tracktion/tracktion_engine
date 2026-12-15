@@ -174,7 +174,14 @@ namespace test_utilities
                                                                                             .withBitsPerSample (16)
                                                                                             .withQualityOptionIndex (qualityOptionIndex))))
         {
-            writer->writeFromAudioSampleBuffer (toAudioBuffer (block), 0, (int) block.getNumFrames());
+            // Written in blocks, as some writers (Ogg Vorbis) put a copy of all
+            // the samples they're given in one call on the stack
+            const auto buffer = toAudioBuffer (block);
+            const int numFrames = (int) block.getNumFrames();
+            constexpr int maxNumFramesPerWrite = 8192;
+
+            for (int start = 0; start < numFrames; start += maxNumFramesPerWrite)
+                writer->writeFromAudioSampleBuffer (buffer, start, std::min (maxNumFramesPerWrite, numFrames - start));
         }
     }
 
