@@ -182,6 +182,7 @@ TEST_SUITE ("tracktion_graph")
         constexpr double sampleRate = 44100.0;
         constexpr int blockSize = 64;
         constexpr int numBlocksToProcess = 4000;
+        constexpr int minNumGraphsToPush = 10;
         constexpr int numSources = 4;
         constexpr float expectedLevel = 0.5f;
 
@@ -225,7 +226,9 @@ TEST_SUITE ("tracktion_graph")
                 int64_t numSamplesDone = 0;
                 int numBadBlocks = 0;
 
-                for (int block = 0; block < numBlocksToProcess; ++block)
+                // The pushing thread can take longer to start than the blocks take to process,
+                // so carry on until it has pushed some graphs for them to be swapped in
+                for (int block = 0; block < numBlocksToProcess || numGraphsPushed < minNumGraphsToPush; ++block)
                 {
                     audioBuffer.clear();
                     midi.clear();
@@ -244,7 +247,7 @@ TEST_SUITE ("tracktion_graph")
                 shouldStopPushing = true;
                 pushingThread.join();
 
-                CHECK (numGraphsPushed.load() > 0);
+                CHECK (numGraphsPushed.load() >= minNumGraphsToPush);
                 CHECK (numBadBlocks == 0);
 
                 player.clearNode();
