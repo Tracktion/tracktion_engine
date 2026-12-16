@@ -42,6 +42,7 @@ private:
     const Edit& edit;
     const EditPlaybackContext& context { *edit.getTransport().getCurrentPlaybackContext() };
     bool midi = false;
+    const bool clickOnDivisions;    // True in isAlwaysACrotchet mode, where a beat isn't a time signature division
     const tempo::Sequence& sequence { edit.tempoSequence.getInternalSequence() };
     tempo::Sequence::Position tempoPosition { sequence };
 

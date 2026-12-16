@@ -82,6 +82,54 @@ public:
 };
 
 //==============================================================================
+/** A minimal instrument that keeps the MIDI messages it is sent, in the order they arrive. */
+class MidiRecordingTestPlugin  : public juce::AudioPluginInstance
+{
+public:
+    MidiRecordingTestPlugin()
+        : juce::AudioPluginInstance (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+    {
+    }
+
+    void fillInPluginDescription (juce::PluginDescription& d) const override
+    {
+        d.name = "MidiRecordingTestPlugin";
+        d.pluginFormatName = "Test";
+        d.fileOrIdentifier = "MidiRecordingTestPlugin";
+        d.numInputChannels = 0;
+        d.numOutputChannels = 2;
+        d.isInstrument = true;
+    }
+
+    const juce::String getName() const override { return "MidiRecordingTestPlugin"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    using juce::AudioProcessor::processBlock;
+
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override
+    {
+        b.clear();
+
+        for (auto m : midi)
+            received.push_back (m.getMessage());
+    }
+
+    std::vector<juce::MidiMessage> received;
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+};
+
+//==============================================================================
 TEST_SUITE ("tracktion_engine")
 {
     TEST_CASE ("ExternalPlugin: sidechain does not inflate track channels")
@@ -498,6 +546,107 @@ TEST_SUITE ("tracktion_engine")
         externalPlugin->initialiseFully();
         CHECK (externalPlugin->getAudioPluginInstance() != nullptr);
 
+        pm.knownPluginList.removeType (pluginDesc);
+        pm.createPluginInstance = prevCallback;
+    }
+
+    TEST_CASE ("ExternalPlugin: stopping releases a pedal that is holding notes")
+    {
+        auto& engine = *Engine::getEngines()[0];
+        auto& pm = engine.getPluginManager();
+        auto prevCallback = pm.createPluginInstance;
+        MidiRecordingTestPlugin* recorder = nullptr;
+
+        pm.createPluginInstance =
+            [&] (const juce::PluginDescription& d, double, int, juce::String&) -> std::unique_ptr<juce::AudioPluginInstance>
+            {
+                if (d.name != "MidiRecordingTestPlugin")
+                    return nullptr;
+
+                auto p = std::make_unique<MidiRecordingTestPlugin>();
+                recorder = p.get();
+                return p;
+            };
+
+        auto pluginDesc = MidiRecordingTestPlugin().getPluginDescription();
+        pm.knownPluginList.addType (pluginDesc);
+
+        auto edit = test_utilities::createTestEdit (engine);
+        auto pluginRef = getAudioTracks (*edit)[0]->pluginList.insertPlugin (ExternalPlugin::create (engine, pluginDesc), 0);
+        auto externalPlugin = dynamic_cast<ExternalPlugin*> (pluginRef.get());
+        REQUIRE (externalPlugin != nullptr);
+
+        externalPlugin->initialiseFully();
+        REQUIRE (recorder != nullptr);
+
+        constexpr double sampleRate = 44100.0;
+        constexpr int blockSize = 512;
+        externalPlugin->baseClassInitialise ({ 0_tp, sampleRate, blockSize });
+
+        juce::AudioBuffer<float> buffer (2, blockSize);
+        MidiMessageArray midi;
+        auto blockStart = 0_tp;
+
+        // Plays a block, returning the messages the plug-in received in it
+        auto processBlock = [&] (bool playing, bool allNotesOff)
+        {
+            midi.isAllNotesOff = allNotesOff;
+            recorder->received.clear();
+
+            const auto blockEnd = blockStart + TimeDuration::fromSeconds (blockSize / sampleRate);
+            externalPlugin->applyToBuffer ({ &buffer, 0, blockSize, &midi, 0.0, { blockStart, blockEnd }, playing, false, false, false });
+            midi.clear();
+            blockStart = blockEnd;
+
+            return recorder->received;
+        };
+
+        auto indexOf = [] (const std::vector<juce::MidiMessage>& messages, std::function<bool (const juce::MidiMessage&)> matches)
+        {
+            for (size_t i = 0; i < messages.size(); ++i)
+                if (matches (messages[i]))
+                    return (int) i;
+
+            return -1;
+        };
+
+        auto isPedalOff = [] (int channel, int controller)
+        {
+            return [=] (const juce::MidiMessage& m) { return m.isController() && m.getChannel() == channel
+                                                               && m.getControllerNumber() == controller && m.getControllerValue() == 0; };
+        };
+
+        SUBCASE ("Every note has ended, and the pedal is still holding them")
+        {
+            midi.addMidiMessage (juce::MidiMessage::noteOn (1, 60, 1.0f), 0.0, {});
+            midi.addMidiMessage (juce::MidiMessage::controllerEvent (1, 64, 127), 0.001, {});
+            midi.addMidiMessage (juce::MidiMessage::noteOff (1, 60), 0.002, {});
+            processBlock (true, false);
+
+            const auto stopped = processBlock (false, true);
+            CHECK (indexOf (stopped, isPedalOff (1, 64)) >= 0);
+            CHECK (indexOf (stopped, isPedalOff (1, 66)) >= 0);
+            CHECK (indexOf (stopped, isPedalOff (16, 64)) >= 0);
+        }
+
+        SUBCASE ("A note is still on: the pedal is released before all-notes-off")
+        {
+            midi.addMidiMessage (juce::MidiMessage::noteOn (1, 60, 1.0f), 0.0, {});
+            midi.addMidiMessage (juce::MidiMessage::controllerEvent (1, 64, 127), 0.001, {});
+            processBlock (true, false);
+
+            const auto stopped = processBlock (false, true);
+            const auto pedalOff = indexOf (stopped, isPedalOff (1, 64));
+            const auto noteOff = indexOf (stopped, [] (const juce::MidiMessage& m) { return m.isNoteOff() && m.getNoteNumber() == 60; });
+            const auto allNotesOff = indexOf (stopped, [] (const juce::MidiMessage& m) { return m.isAllNotesOff() && m.getChannel() == 1; });
+
+            CHECK (pedalOff >= 0);
+            CHECK (noteOff >= 0);
+            CHECK (allNotesOff >= 0);
+            CHECK (pedalOff < allNotesOff);
+        }
+
+        externalPlugin->baseClassDeinitialise();
         pm.knownPluginList.removeType (pluginDesc);
         pm.createPluginInstance = prevCallback;
     }

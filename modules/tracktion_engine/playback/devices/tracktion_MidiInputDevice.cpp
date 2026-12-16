@@ -1064,6 +1064,35 @@ public:
         return recording || consumers.size() > 0;
     }
 
+    /** Handles a message from the device, offering it to the NoteConsumer first.
+        Returns true if it was used.
+    */
+    bool handleMessageFromDevice (const juce::MidiMessage& message, MPESourceID sourceID)
+    {
+        return consumeNote (message) || handleIncomingMidiMessage (message, sourceID);
+    }
+
+    void setNoteConsumer (MidiInputDevice::NoteConsumer newConsumer)
+    {
+        {
+            const std::scoped_lock sl (noteConsumerMutex);
+            std::swap (noteConsumer, newConsumer);
+            currentConsumerNotes.reset();
+        }
+
+        // The old function is destroyed here, outside the lock
+    }
+
+    void injectMidiMessage (juce::MidiMessage m, MPESourceID sourceID)
+    {
+        if (m.getTimeStamp() == 0)
+            m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+        auto& mi = getMidiInput();
+        m.addToTimeStamp (mi.getAdjustSecs());
+        mi.sendMessageToInstance (*this, m, sourceID);
+    }
+
     MidiChannel applyChannel (juce::MidiMessageSequence& sequence, MidiChannel channelToApply)
     {
         if (! channelToApply.isValid())
@@ -1499,6 +1528,52 @@ private:
     ActiveNoteList activeNotes;
     std::unique_ptr<RecordStopper> recordStopper;
 
+    std::mutex noteConsumerMutex;
+    MidiInputDevice::NoteConsumer noteConsumer;
+    ActiveNoteList consumedNotes;           // Every note whose note-off has still to be taken
+    ActiveNoteList currentConsumerNotes;    // The ones the current noteConsumer took, so is told about
+
+    bool consumeNote (const juce::MidiMessage& message)
+    {
+        // Track devices are called on the audio thread, which mustn't wait for a function
+        if (! message.isNoteOnOrOff() || owner.isTrackDevice())
+            return false;
+
+        const auto channel = message.getChannel(), note = message.getNoteNumber();
+        const std::scoped_lock sl (noteConsumerMutex);
+
+        auto callConsumer = [&]
+        {
+            return noteConsumer (juce::MidiMessage (message, message.getTimeStamp() - getMidiInput().getAdjustSecs()));
+        };
+
+        if (message.isNoteOn())
+        {
+            consumedNotes.clearNote (channel, note);
+            currentConsumerNotes.clearNote (channel, note);
+
+            if (noteConsumer == nullptr || ! callConsumer())
+                return false;
+
+            consumedNotes.startNote (channel, note);
+            currentConsumerNotes.startNote (channel, note);
+            return true;
+        }
+
+        if (! consumedNotes.isNoteActive (channel, note))
+            return false;
+
+        consumedNotes.clearNote (channel, note);
+
+        if (currentConsumerNotes.isNoteActive (channel, note))
+        {
+            currentConsumerNotes.clearNote (channel, note);
+            callConsumer();
+        }
+
+        return true;
+    }
+
     void addConsumer (Consumer* c) override      { juce::ScopedLock sl (consumerLock); consumers.addIfNotAlreadyThere (c); }
     void removeConsumer (Consumer* c) override   { juce::ScopedLock sl (consumerLock); consumers.removeAllInstancesOf (c); }
 
@@ -1622,6 +1697,31 @@ void MidiInputDevice::masterTimeUpdate (double time)
         instance->masterTimeUpdate (time);
 }
 
+static MidiInputDeviceInstanceBase* asMidiInstance (InputDeviceInstance& instance)
+{
+    auto midiInstance = dynamic_cast<MidiInputDeviceInstanceBase*> (&instance);
+    jassert (midiInstance != nullptr); // Only a MIDI input's instance can take or be sent notes
+    return midiInstance;
+}
+
+void MidiInputDevice::setNoteConsumer (InputDeviceInstance& instance, NoteConsumer consumer)
+{
+    if (auto midiInstance = asMidiInstance (instance))
+        midiInstance->setNoteConsumer (std::move (consumer));
+}
+
+void MidiInputDevice::injectMidiMessage (InputDeviceInstance& instance, juce::MidiMessage m, MPESourceID sourceID)
+{
+    if (auto midiInstance = asMidiInstance (instance))
+        midiInstance->injectMidiMessage (std::move (m), sourceID);
+}
+
+void MidiInputDevice::sendMessageToInstance (MidiInputDeviceInstanceBase& instance, const juce::MidiMessage& message, MPESourceID sourceID)
+{
+    const juce::ScopedLock sl (instanceLock);
+    instance.handleIncomingMidiMessage (message, sourceID);
+}
+
 void MidiInputDevice::sendMessageToInstances (const juce::MidiMessage& message, MPESourceID sourceID)
 {
     bool messageUnused = true;
@@ -1630,7 +1730,7 @@ void MidiInputDevice::sendMessageToInstances (const juce::MidiMessage& message, 
         const juce::ScopedLock sl (instanceLock);
 
         for (auto i : instances)
-            if (i->handleIncomingMidiMessage (message, sourceID))
+            if (i->handleMessageFromDevice (message, sourceID))
                 messageUnused = false;
     }
 

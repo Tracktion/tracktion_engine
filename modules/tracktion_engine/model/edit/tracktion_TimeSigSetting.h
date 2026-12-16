@@ -30,6 +30,10 @@ public:
     //==============================================================================
     // time sig in the form "4/4"
     juce::String getStringTimeSig() const;
+
+    /** Sets the time signature from a string in the form "4/4".
+        Does nothing unless the numerator and denominator are both at least 1.
+    */
     void setStringTimeSig (const juce::String&);
 
     void removeFromEdit();
