@@ -637,6 +637,69 @@ namespace wavenode_test_helpers
 
         expectImpulsesAt (testContext->buffer, clipStartSample, impulseFrames);
     }
+
+    //==============================================================================
+    /** Writes a file with a stereo sine and cosine, so the level and phase of each frame can be checked. */
+    static std::unique_ptr<juce::TemporaryFile> createToneFile (double fileSampleRate, double toneFrequency, float toneLevel, double lengthSeconds)
+    {
+        auto toneBuffer = choc::buffer::createChannelArrayBuffer (2, (choc::buffer::FrameCount) (fileSampleRate * lengthSeconds),
+                                                                  [&] (auto chan, auto frame)
+                                                                  {
+                                                                      const auto phase = juce::MathConstants<double>::twoPi * toneFrequency * frame / fileSampleRate;
+                                                                      return toneLevel * (float) (chan == 0 ? std::sin (phase) : std::cos (phase));
+                                                                  });
+        return graph::test_utilities::writeToTemporaryFile<juce::WavAudioFormat> (toneBuffer.getView(), fileSampleRate);
+    }
+
+    struct ClipPlacement
+    {
+        TimeRange position;
+        TimeDuration offset;
+    };
+
+    /** Plays a real-time WaveNodeRealTime with the first placement and, if a second is given, swaps
+        in a new graph with a node for the same clip at that placement part way through, as an Edit
+        does when a playing clip is trimmed or moved.
+    */
+    static std::shared_ptr<graph::test_utilities::TestContext> renderWithPlacementChange (const AudioFile& audioFile, ResamplingQuality quality,
+                                                                                          graph::test_utilities::TestSetup ts, TimeDuration duration,
+                                                                                          ClipPlacement firstPlacement,
+                                                                                          std::optional<ClipPlacement> secondPlacement,
+                                                                                          TimePosition timeToChangePlacement)
+    {
+        tracktion::graph::PlayHead playHead;
+        tracktion::graph::PlayHeadState playHeadState (playHead);
+        ProcessState processState (playHeadState);
+        playHead.playSyncedToRange ({ 0, std::numeric_limits<int64_t>::max() });
+
+        auto createNode = [&] (ClipPlacement placement)
+        {
+            return makeNode<WaveNodeRealTime> (audioFile,
+                                               placement.position,
+                                               placement.offset,
+                                               TimeRange(),
+                                               LiveClipLevel(),
+                                               1.0,
+                                               ChannelConfiguration::discreteChannels (2),
+                                               ChannelConfiguration::discreteChannels (2),
+                                               processState,
+                                               EditItemID::fromRawID (1),
+                                               false,
+                                               quality);
+        };
+
+        graph::test_utilities::TestProcess<TracktionNodePlayer> testProcess (std::make_unique<TracktionNodePlayer> (createNode (firstPlacement), processState, ts.sampleRate, ts.blockSize,
+                                                                                                                    getPoolCreatorFunction (ThreadPoolStrategy::realTime)),
+                                                                             ts, 2, duration.inSeconds(), true);
+
+        if (secondPlacement)
+        {
+            testProcess.process ((int) toSamples (timeToChangePlacement, ts.sampleRate));
+            testProcess.setNode (createNode (*secondPlacement));
+        }
+
+        return testProcess.processAll();
+    }
 } // namespace wavenode_test_helpers
 
 TEST_SUITE ("tracktion_engine")
@@ -749,6 +812,190 @@ TEST_CASE ("WaveNode: a resampled clip plays a steady tone")
 
                 INFO ("First bad frame at " << firstBadSeconds << "s");
                 CHECK (numBadFrames == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE ("WaveNode: trimming the end of a playing clip doesn't interrupt it")
+{
+    using namespace wavenode_test_helpers;
+    using namespace tracktion::graph::test_utilities;
+    auto& engine = *Engine::getEngines()[0];
+
+    constexpr double toneFrequency = 440.0;
+    constexpr float toneLevel = 0.5f;
+    const auto duration = 2_td;
+    const auto timeToTrim = 1_tp;
+    const ClipPlacement untrimmed { { 0_tp, 3_tp }, {} };
+    const ClipPlacement trimmed { { 0_tp, 2.5_tp }, {} };
+
+    for (double fileSampleRate : { 48000.0, 44100.0 })
+    {
+        auto toneFile = createToneFile (fileSampleRate, toneFrequency, toneLevel, 4.0);
+        AudioFile toneAudioFile (engine, toneFile->getFile());
+
+        // The nodes read in real-time, so they need the file mapped up front. It's only mapped whilst a reader holds it
+        auto readerHoldingFileMapped = engine.getAudioFileManager().cache.createReader (toneAudioFile);
+        tracktion::engine::test_utilities::waitForFileToBeMapped (toneAudioFile);
+
+        for (auto ts : getTestSetups())
+        {
+            for (auto quality : { ResamplingQuality::lagrange, ResamplingQuality::sincMedium })
+            {
+                CAPTURE (fileSampleRate);
+                CAPTURE (ts.sampleRate);
+                CAPTURE (ts.blockSize);
+                CAPTURE (ts.randomiseBlockSizes);
+                CAPTURE (static_cast<int> (quality));
+
+                // Both renders use the same block sizes, as ts holds the random number generator's state
+                auto reference = renderWithPlacementChange (toneAudioFile, quality, ts, duration, untrimmed, std::nullopt, timeToTrim);
+                auto withTrim = renderWithPlacementChange (toneAudioFile, quality, ts, duration, untrimmed, trimmed, timeToTrim);
+
+                const auto& expected = reference->buffer;
+                const auto& output = withTrim->buffer;
+                REQUIRE (expected.getNumChannels() == 2);
+                REQUIRE (output.getNumChannels() == 2);
+                REQUIRE (output.getNumSamples() == expected.getNumSamples());
+
+                // Check the reference is the tone, so the comparison is meaningful
+                const auto start = toSamples (TimeDuration::fromSeconds (0.05), ts.sampleRate);
+                const auto end = toSamples (duration - TimeDuration::fromSeconds (0.05), ts.sampleRate);
+                REQUIRE (end <= expected.getNumSamples());
+
+                for (auto f = start; f < end; f += 100)
+                {
+                    const auto level = std::hypot ((double) expected.getSample (0, (int) f), (double) expected.getSample (1, (int) f));
+                    REQUIRE (level == doctest::Approx (toneLevel).epsilon (0.05));
+                }
+
+                // The trim is well after the playhead so the output should be unchanged
+                int64_t numBadFrames = 0;
+                double firstBadSeconds = 0.0;
+
+                for (int f = 0; f < output.getNumSamples(); ++f)
+                {
+                    const auto diff = std::max (std::abs (output.getSample (0, f) - expected.getSample (0, f)),
+                                                std::abs (output.getSample (1, f) - expected.getSample (1, f)));
+
+                    if (diff <= 1.0e-4f)
+                        continue;
+
+                    if (numBadFrames++ == 0)
+                        firstBadSeconds = f / ts.sampleRate;
+                }
+
+                INFO ("First bad frame at " << firstBadSeconds << "s");
+                CHECK (numBadFrames == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE ("WaveNode: moving the source under the playhead of a playing clip still fades")
+{
+    using namespace wavenode_test_helpers;
+    using namespace tracktion::graph::test_utilities;
+    auto& engine = *Engine::getEngines()[0];
+
+    constexpr double toneFrequency = 440.0;
+    constexpr float toneLevel = 0.5f;
+    const auto duration = 2_td;
+    const auto timeToMove = 1_tp;
+
+    // A shift of a whole number of cycles and a quarter, so the tone's phase jumps by a quarter cycle
+    const auto shift = TimeDuration::fromSeconds ((44.0 + 0.25) / toneFrequency);
+
+    struct Move
+    {
+        const char* name;
+        ClipPlacement from, to;
+    };
+
+    const Move moves[] =
+    {
+        { "offset change", { { 0_tp, 3_tp }, {} }, { { 0_tp, 3_tp }, shift } },
+        { "start move",    { { 0.5_tp, 3_tp }, {} }, { { 0.5_tp - shift, 3_tp }, {} } }
+    };
+
+    for (double fileSampleRate : { 48000.0, 44100.0 })
+    {
+        auto toneFile = createToneFile (fileSampleRate, toneFrequency, toneLevel, 4.0);
+        AudioFile toneAudioFile (engine, toneFile->getFile());
+
+        // The nodes read in real-time, so they need the file mapped up front. It's only mapped whilst a reader holds it
+        auto readerHoldingFileMapped = engine.getAudioFileManager().cache.createReader (toneAudioFile);
+        tracktion::engine::test_utilities::waitForFileToBeMapped (toneAudioFile);
+
+        for (auto ts : getTestSetups())
+        {
+            for (auto quality : { ResamplingQuality::lagrange, ResamplingQuality::sincMedium })
+            {
+                for (auto& move : moves)
+                {
+                    const std::string moveName (move.name);
+                    CAPTURE (moveName);
+                    CAPTURE (fileSampleRate);
+                    CAPTURE (ts.sampleRate);
+                    CAPTURE (ts.blockSize);
+                    CAPTURE (ts.randomiseBlockSizes);
+                    CAPTURE (static_cast<int> (quality));
+
+                    auto result = renderWithPlacementChange (toneAudioFile, quality, ts, duration, move.from, move.to, timeToMove);
+                    const auto& output = result->buffer;
+                    REQUIRE (output.getNumChannels() == 2);
+
+                    const auto moveSample = toSamples (timeToMove, ts.sampleRate);
+                    const auto margin = toSamples (TimeDuration::fromSeconds (0.05), ts.sampleRate);
+                    const auto end = toSamples (duration - TimeDuration::fromSeconds (0.05), ts.sampleRate);
+                    REQUIRE (end <= output.getNumSamples());
+
+                    // The tone should follow the first placement before the move and the second after it
+                    auto countFramesOffPhase = [&] (ClipPlacement placement, int64_t from, int64_t to)
+                    {
+                        int64_t numBadFrames = 0;
+
+                        for (auto f = from; f < to; ++f)
+                        {
+                            const auto sourceTime = (double) f / ts.sampleRate - placement.position.getStart().inSeconds() + placement.offset.inSeconds();
+                            auto phaseError = std::atan2 (output.getSample (0, (int) f), output.getSample (1, (int) f))
+                                                - juce::MathConstants<double>::twoPi * toneFrequency * sourceTime;
+                            phaseError -= juce::MathConstants<double>::twoPi * std::round (phaseError / juce::MathConstants<double>::twoPi);
+
+                            if (std::abs (phaseError) > 0.3)
+                                ++numBadFrames;
+                        }
+
+                        return numBadFrames;
+                    };
+
+                    CHECK (countFramesOffPhase (move.from, toSamples (move.from.position.getStart(), ts.sampleRate) + margin, moveSample - margin) == 0);
+                    CHECK (countFramesOffPhase (move.to, moveSample + margin, end) == 0);
+
+                    // The jump should be faded, so no step between frames is much bigger than the tone's own.
+                    // Without a fade, the quarter cycle jump is a step of at least half the tone's level
+                    const auto maxToneStep = toneLevel * juce::MathConstants<double>::twoPi * toneFrequency / ts.sampleRate;
+                    double maxStep = 0.0;
+                    double maxStepSeconds = 0.0;
+
+                    for (auto f = moveSample - margin; f < moveSample + margin; ++f)
+                    {
+                        for (int chan = 0; chan < 2; ++chan)
+                        {
+                            const auto step = std::abs ((double) output.getSample (chan, (int) f) - output.getSample (chan, (int) f - 1));
+
+                            if (step > maxStep)
+                            {
+                                maxStep = step;
+                                maxStepSeconds = (double) f / ts.sampleRate;
+                            }
+                        }
+                    }
+
+                    INFO ("Biggest step at " << maxStepSeconds << "s");
+                    CHECK (maxStep < maxToneStep + 0.1);
+                }
             }
         }
     }
