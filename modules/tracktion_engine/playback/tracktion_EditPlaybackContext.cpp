@@ -165,7 +165,7 @@ private:
 
 //==============================================================================
 //==============================================================================
-struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
+struct EditPlaybackContext::NodePlaybackContext
 {
     NodePlaybackContext (EditPlaybackContext& epc, size_t numThreads, size_t maxNumThreadsToUse)
         : editPlaybackContext (epc),
@@ -189,11 +189,6 @@ struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
         setNumThreads (numThreads);
         player.enablePooledMemoryAllocations (EditPlaybackContextInternal::getPooledMemoryFlag());
         player.enableNodeMemorySharing (EditPlaybackContextInternal::getNodeMemorySharingFlag());
-    }
-
-    ~NodePlaybackContext() override
-    {
-        stopTimer();
     }
 
     void setNumThreads (size_t numThreads)
@@ -220,12 +215,12 @@ struct EditPlaybackContext::NodePlaybackContext : private juce::Timer
 
         // Once the audio thread swaps the new graph in, the previous one is retired
         // but nothing frees it until the next graph is set, so free it from the timer
-        startTimerHz (2);
+        retiredGraphTimer.startTimerHz (2);
     }
 
     void clearNode()
     {
-        stopTimer();
+        retiredGraphTimer.stopTimer();
         player.clearNode();
         nodeSampleRate = 0.0;
         nodeBlockSize = 0;
@@ -506,16 +501,17 @@ private:
     // The beats of the loop the transport last gave the playhead, which is only in whole samples
     crill::seqlock_object<BeatRange> loopBeats { BeatRange() };
 
+    // Declared after the player so it is stopped before the player is destroyed
+    LambdaTimer retiredGraphTimer { [this]
+                                    {
+                                        if (player.freeRetiredGraph())
+                                            retiredGraphTimer.stopTimer();
+                                    } };
+
     juce::Range<int64_t> getReferenceSampleRange() const
     {
         return { static_cast<int64_t> (std::llround (referenceStreamRange.getStart())),
                  static_cast<int64_t> (std::llround (referenceStreamRange.getEnd())) };
-    }
-
-    void timerCallback() override
-    {
-        if (player.freeRetiredGraph())
-            stopTimer();
     }
 
     void ensureNumInterpolators (int numRequired)
