@@ -17,7 +17,22 @@ class MidiNode final    : public tracktion::graph::Node,
                           public TracktionEngineNode
 {
 public:
+    /** Creates a MidiNode from a set of sequences, calling updateMatchedPairs() on them. */
     MidiNode (std::vector<juce::MidiMessageSequence> sequences,
+              MidiList::TimeBase,
+              juce::Range<int> midiChannelNumbers,
+              bool useMPE,
+              juce::Range<double> editSection,
+              LiveClipLevel,
+              ProcessState&,
+              EditItemID,
+              std::function<bool()> shouldBeMutedDelegate = nullptr);
+
+    /** Creates a MidiNode that shares an immutable set of sequences, e.g. with other nodes or
+        across graph rebuilds, without copying them.
+        The sequences must already have had updateMatchedPairs() called on them.
+    */
+    MidiNode (std::shared_ptr<const std::vector<juce::MidiMessageSequence>> matchedSequences,
               MidiList::TimeBase,
               juce::Range<int> midiChannelNumbers,
               bool useMPE,
@@ -34,7 +49,7 @@ public:
 
 private:
     //==============================================================================
-    std::vector<juce::MidiMessageSequence> ms;
+    std::shared_ptr<const std::vector<juce::MidiMessageSequence>> ms;
     const MidiList::TimeBase timeBase;
     int64_t lastStart = 0;
     size_t currentSequence = 0;
@@ -57,7 +72,7 @@ private:
     void processSection (Node::ProcessContext&,
                          juce::Range<double> sectionEditTime,
                          double secondsPerTimeBase,
-                         juce::MidiMessageSequence&);
+                         const juce::MidiMessageSequence&);
 };
 
 } // namespace tracktion::inline engine
