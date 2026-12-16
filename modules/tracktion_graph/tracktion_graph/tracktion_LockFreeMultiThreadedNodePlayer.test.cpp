@@ -173,6 +173,87 @@ TEST_SUITE ("tracktion_graph")
             player.clearNode();
         }
     }
+
+    TEST_CASE ("LockFreeMultiThreadedNodePlayer: setNode doesn't drop blocks")
+    {
+        // Posting a new graph with an unchanged number of threads mustn't stop
+        // process() from running, so a constant level graph should produce that
+        // level in every block whilst another thread keeps calling setNode
+        constexpr double sampleRate = 44100.0;
+        constexpr int blockSize = 64;
+        constexpr int numBlocksToProcess = 4000;
+        constexpr int minNumGraphsToPush = 10;
+        constexpr int numSources = 4;
+        constexpr float expectedLevel = 0.5f;
+
+        auto makeGraph = []
+        {
+            std::vector<std::unique_ptr<Node>> nodes;
+
+            for (int i = 0; i < numSources; ++i)
+                nodes.push_back (makeNode<FunctionNode> (makeNode<SilentNode> (1),
+                                                         [] (float) { return expectedLevel / numSources; }));
+
+            return std::make_unique<BasicSummingNode> (std::move (nodes));
+        };
+
+        for (size_t numThreads : { (size_t) 0, (size_t) 2 })
+        {
+            for (auto strategy : test_utilities::getThreadPoolStrategies())
+            {
+                CAPTURE (numThreads);
+                CAPTURE (test_utilities::getName (strategy).toStdString());
+
+                LockFreeMultiThreadedNodePlayer player { getPoolCreatorFunction (strategy) };
+                player.setNumThreads (numThreads);
+                player.setNode (makeGraph(), sampleRate, blockSize);
+
+                std::atomic<bool> shouldStopPushing { false };
+                std::atomic<int> numGraphsPushed { 0 };
+
+                std::thread pushingThread ([&]
+                {
+                    while (! shouldStopPushing)
+                    {
+                        player.setNode (makeGraph(), sampleRate, blockSize);
+                        ++numGraphsPushed;
+                    }
+                });
+
+                choc::buffer::ChannelArrayBuffer<float> audioBuffer;
+                audioBuffer.resize ({ (choc::buffer::ChannelCount) 1, (choc::buffer::FrameCount) blockSize });
+                tracktion_engine::MidiMessageArray midi;
+                int64_t numSamplesDone = 0;
+                int numBadBlocks = 0;
+
+                // The pushing thread can take longer to start than the blocks take to process,
+                // so carry on until it has pushed some graphs for them to be swapped in
+                for (int block = 0; block < numBlocksToProcess || numGraphsPushed < minNumGraphsToPush; ++block)
+                {
+                    audioBuffer.clear();
+                    midi.clear();
+                    const auto referenceSampleRange = juce::Range<int64_t>::withStartAndLength (numSamplesDone, blockSize);
+                    player.process ({ (choc::buffer::FrameCount) blockSize, referenceSampleRange, { audioBuffer.getView(), midi } });
+                    numSamplesDone += blockSize;
+
+                    auto juceBuffer = toAudioBuffer (audioBuffer.getView());
+                    const auto range = juce::FloatVectorOperations::findMinAndMax (juceBuffer.getReadPointer (0), blockSize);
+
+                    if (std::abs (range.getStart() - expectedLevel) > 0.001f
+                        || std::abs (range.getEnd() - expectedLevel) > 0.001f)
+                        ++numBadBlocks;
+                }
+
+                shouldStopPushing = true;
+                pushingThread.join();
+
+                CHECK (numGraphsPushed.load() >= minNumGraphsToPush);
+                CHECK (numBadBlocks == 0);
+
+                player.clearNode();
+            }
+        }
+    }
 }
 
 } // namespace tracktion::inline graph
