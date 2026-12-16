@@ -38,10 +38,8 @@ struct MemoryMappedFileReader    : public AudioFormatReaderWithTimeout
     bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
                       juce::int64 startSampleInFile, int numSamples) override
     {
-        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
         return source->reader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
                                             startSampleInFile, numSamples);
-        JUCE_END_IGNORE_DEPRECATION_WARNINGS
     }
 
 private:
@@ -78,10 +76,8 @@ public:
     bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
                       juce::int64 startSampleInFile, int numSamples) override
     {
-        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
         return source->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
                                     startSampleInFile, numSamples);
-        JUCE_END_IGNORE_DEPRECATION_WARNINGS
     }
 
 private:

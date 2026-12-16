@@ -230,9 +230,7 @@ bool AudioFileWriter::appendBuffer (juce::AudioBuffer<float>& buffer, int num)
 bool AudioFileWriter::appendBuffer (const int** buffer, int num)
 {
     const juce::ScopedLock sl (writerLock);
-    JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
     return writer != nullptr && writer->write (buffer, num);
-    JUCE_END_IGNORE_DEPRECATION_WARNINGS
 }
 
 bool AudioFileWriter::writeFromAudioReader (juce::AudioFormatReader& reader,

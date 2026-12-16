@@ -409,9 +409,7 @@ public:
             {
                 auto numThisTime = int (std::min<int64_t> (numSamples, l.reader->getMappedSection().getEnd() - startSample));
 
-                JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
                 l.reader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, startSample, numThisTime);
-                JUCE_END_IGNORE_DEPRECATION_WARNINGS
 
                 startSample += numThisTime;
                 startOffsetInDestBuffer += numThisTime;
@@ -990,9 +988,7 @@ bool AudioFileCache::Reader::readSamples (int* const* destSamples, int numDestCh
         else
         {
             fallbackReader->setReadTimeout (timeoutMs);
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
             allOk = fallbackReader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numSamples);
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
         }
 
         readPos += numSamples;
@@ -1012,9 +1008,7 @@ bool AudioFileCache::Reader::readSamples (int* const* destSamples, int numDestCh
             else
             {
                 fallbackReader->setReadTimeout (timeoutMs);
-                JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
                 allOk = fallbackReader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numToRead) && allOk;
-                JUCE_END_IGNORE_DEPRECATION_WARNINGS
             }
 
             readPos += numToRead;

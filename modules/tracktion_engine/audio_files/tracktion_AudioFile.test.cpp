@@ -246,10 +246,8 @@ TEST_SUITE ("tracktion_engine")
         {
             juce::AudioBuffer<float> dest (2, numSamples);
             dest.clear();
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
             CHECK (reader->readSamples (reinterpret_cast<int* const*> (dest.getArrayOfWritePointers()),
                                         2, 0, start, numSamples));
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
 
             std::vector<float> samples;
 
@@ -275,9 +273,7 @@ TEST_SUITE ("tracktion_engine")
         {
             std::vector<float> right (4, -1.0f);
             float* chans[] = { nullptr, right.data() };
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
             CHECK (reader->readSamples (reinterpret_cast<int* const*> (chans), 2, 0, 98, 4));
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
             CHECK (right == std::vector<float> { 1.0f, 1.0f, 0.0f, 0.0f });
         }
 
