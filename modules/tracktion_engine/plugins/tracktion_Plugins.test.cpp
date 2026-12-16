@@ -653,7 +653,7 @@ TEST_SUITE ("tracktion_engine")
         SUBCASE ("There's no time limit by default")
         {
             EngineBehaviour defaultBehaviour;
-            CHECK (defaultBehaviour.getPluginScanTimeoutMs() == 0);
+            CHECK_FALSE (defaultBehaviour.getPluginScanTimeout().has_value());
         }
 
         SUBCASE ("Waiting for a reply that never comes times out")
@@ -661,7 +661,7 @@ TEST_SUITE ("tracktion_engine")
             PluginScanHelpers::CustomScanner scanner (engine);
             PluginScanHelpers::PluginScanMasterProcess master (engine);
             master.launched = true; // Stands in for a child process that never replies
-            master.timeoutMs = 50;
+            master.timeout = std::chrono::milliseconds (50);
 
             juce::OwnedArray<juce::PluginDescription> found;
             const auto start = juce::Time::getMillisecondCounterHiRes();
@@ -677,7 +677,7 @@ TEST_SUITE ("tracktion_engine")
             PluginScanHelpers::PluginScanMasterProcess master (engine);
             master.launched = true;
             master.crashed = true;
-            master.timeoutMs = 0;
+            master.timeout = std::nullopt;
 
             juce::OwnedArray<juce::PluginDescription> found;
             CHECK_FALSE (master.waitForReply (1, "Crashed Plugin", found, scanner));
@@ -690,7 +690,7 @@ TEST_SUITE ("tracktion_engine")
             PluginScanHelpers::PluginScanMasterProcess master (engine);
             master.launched = true;
             master.crashed = true;
-            master.timeoutMs = 10'000;
+            master.timeout = std::chrono::milliseconds (10'000);
 
             juce::OwnedArray<juce::PluginDescription> found;
             CHECK_FALSE (master.waitForReply (1, "Crashed Plugin", found, scanner));
@@ -704,14 +704,14 @@ TEST_SUITE ("tracktion_engine")
             {
                 juce::WaitableEvent fired;
                 {
-                    Watchdog watchdog (10'000, [&] { fired.signal(); });
+                    Watchdog watchdog (std::chrono::milliseconds (10'000), [&] { fired.signal(); });
                 }
                 CHECK_FALSE (fired.wait (100));
             }
 
             {
                 juce::WaitableEvent fired;
-                Watchdog watchdog (20, [&] { fired.signal(); });
+                Watchdog watchdog (std::chrono::milliseconds (20), [&] { fired.signal(); });
                 CHECK (fired.wait (5'000));
             }
         }

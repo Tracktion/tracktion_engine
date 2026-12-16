@@ -23,7 +23,7 @@ struct CustomScanner;
 struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
 {
     PluginScanMasterProcess (Engine& e)
-        : timeoutMs (e.getEngineBehaviour().getPluginScanTimeoutMs()), engine (e)
+        : timeout (e.getEngineBehaviour().getPluginScanTimeout()), engine (e)
     {}
 
     bool ensureChildProcessLaunched()
@@ -57,8 +57,8 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
         m.setAttribute ("type", format.getName());
         m.setAttribute ("file", fileOrIdentifier);
 
-        if (timeoutMs > 0)
-            m.setAttribute ("timeoutMs", timeoutMs);
+        if (timeout)
+            m.setAttribute ("timeoutMs", (int) timeout->count());
 
         return sendMessageToWorker (createScanMessage (m));
     }
@@ -89,7 +89,7 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
             if (reply == nullptr || ! reply->hasTagName ("FOUND"))
             {
                 // Checked before crashes, as the child process terminates itself after the same time
-                if (timeoutMs > 0 && elapsedMs >= timeoutMs)
+                if (timeout && elapsedMs >= (double) timeout->count())
                 {
                     TRACKTION_LOG_ERROR ("Plugin scan timed out after " + elapsed.getDescription() + ":  " + fileOrIdentifier);
                     timedOut = true;
@@ -153,10 +153,10 @@ struct PluginScanMasterProcess  : private juce::ChildProcessCoordinator
 
     volatile bool launched = false, crashed = false, timedOut = false;
 
-    /** The longest a single plugin can take to scan, or 0 for no limit.
-        @see EngineBehaviour::getPluginScanTimeoutMs
+    /** The longest a single plugin can take to scan, or nullopt for no limit.
+        @see EngineBehaviour::getPluginScanTimeout
     */
-    int timeoutMs = 0;
+    std::optional<std::chrono::milliseconds> timeout;
 
 private:
     Engine& engine;
@@ -215,9 +215,9 @@ struct PluginScanChildProcess  : public juce::ChildProcessWorker,
     /** Calls a function if it isn't destroyed within a time limit. */
     struct Watchdog  : private juce::Thread
     {
-        Watchdog (int timeoutMsToUse, std::function<void()> onTimeoutToUse)
+        Watchdog (std::chrono::milliseconds timeoutToUse, std::function<void()> onTimeoutToUse)
             : juce::Thread ("Plugin scan watchdog"),
-              timeoutMs (timeoutMsToUse), onTimeout (std::move (onTimeoutToUse))
+              timeout (timeoutToUse), onTimeout (std::move (onTimeoutToUse))
         {
             startThread();
         }
@@ -229,26 +229,26 @@ struct PluginScanChildProcess  : public juce::ChildProcessWorker,
         }
 
     private:
-        const int timeoutMs;
+        const std::chrono::milliseconds timeout;
         std::function<void()> onTimeout;
         juce::WaitableEvent finished;
 
         void run() override
         {
-            if (! finished.wait (timeoutMs))
+            if (! finished.wait ((double) timeout.count()))
                 onTimeout();
         }
     };
 
     void handleScanMessage (int requestID, const juce::String& formatName, const juce::String& fileOrIdentifier,
-                            int timeoutMs = 0)
+                            std::optional<std::chrono::milliseconds> timeout = {})
     {
         // A plugin can block this thread indefinitely (e.g. with a modal licence dialog), which also
         // stops the message thread handling the coordinator's kill message, so exit from another thread
         std::unique_ptr<Watchdog> watchdog;
 
-        if (timeoutMs > 0)
-            watchdog = std::make_unique<Watchdog> (timeoutMs, [] { juce::Process::terminate(); });
+        if (timeout)
+            watchdog = std::make_unique<Watchdog> (*timeout, [] { juce::Process::terminate(); });
 
         juce::XmlElement result ("FOUND");
         result.setAttribute ("id", requestID);
@@ -274,11 +274,18 @@ struct PluginScanChildProcess  : public juce::ChildProcessWorker,
 
     void handleMessage (const juce::XmlElement& xml)
     {
-        if (xml.hasTagName ("SCAN"))
-            handleScanMessage (xml.getIntAttribute ("id"),
-                               xml.getStringAttribute ("type"),
-                               xml.getStringAttribute ("file"),
-                               xml.getIntAttribute ("timeoutMs"));
+        if (! xml.hasTagName ("SCAN"))
+            return;
+
+        std::optional<std::chrono::milliseconds> timeout;
+
+        if (xml.hasAttribute ("timeoutMs"))
+            timeout = std::chrono::milliseconds (xml.getIntAttribute ("timeoutMs"));
+
+        handleScanMessage (xml.getIntAttribute ("id"),
+                           xml.getStringAttribute ("type"),
+                           xml.getStringAttribute ("file"),
+                           timeout);
     }
 
 private:
