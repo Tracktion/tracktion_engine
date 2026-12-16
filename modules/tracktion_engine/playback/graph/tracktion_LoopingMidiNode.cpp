@@ -1149,6 +1149,77 @@ private:
 
 //==============================================================================
 //==============================================================================
+namespace looping_midi_node
+{
+    /** What carries on for as long as a clip stays in the graph, through any rebuild and
+        whatever is changed about the clip: the notes it has on and its dynamic offset.
+    */
+    struct PlaybackState
+    {
+        ActiveNoteList activeNotes;
+        BeatDuration dynamicOffset;
+    };
+
+    inline std::shared_ptr<ActiveNoteList> getActiveNotes (const std::shared_ptr<PlaybackState>& state)
+    {
+        return { state, &state->activeNotes };
+    }
+
+    inline std::shared_ptr<BeatDuration> getDynamicOffset (const std::shared_ptr<PlaybackState>& state)
+    {
+        return { state, &state->dynamicOffset };
+    }
+
+    /** Describes what a clip plays: two clips with equal keys play the same events. */
+    struct ContentKey
+    {
+        size_t sequencesHash = 0;   /**< Of the sequences, before any loop is applied to them. */
+        BeatPosition editStart;
+        BeatRange loopRange;
+        BeatDuration offset;
+        QuantisationType quantisation;
+        GrooveTemplate groove;
+        float grooveStrength = 0.0f;
+
+        bool operator== (const ContentKey&) const = default;
+    };
+
+    /** Everything that is made from one ContentKey, for one PlaybackState.
+        This is what the nodes of successive graphs share for as long as the clip's key
+        stays the same. Only one of those graphs is processed at a time, and the generator
+        is only used when processing, so it needs no locking.
+    */
+    struct Content
+    {
+        Content (const ContentKey& keyToUse, std::shared_ptr<PlaybackState> stateToUse,
+                 std::vector<juce::MidiMessageSequence> sequences, BeatRange editRange)
+            : key (keyToUse), state (std::move (stateToUse))
+        {
+            const EditBeatRange clipRangeRaw { editRange.getStart().inBeats(), editRange.getEnd().inBeats() };
+            const ClipBeatRange loopRangeRaw { key.loopRange.getStart().inBeats(), key.loopRange.getEnd().inBeats() };
+
+            if (! loopRangeRaw.isEmpty())
+                sequences = MidiHelpers::createLoopSection (std::move (sequences), loopRangeRaw);
+
+            auto cachingGenerator = std::make_unique<CachingMidiEventGenerator> (std::move (sequences),
+                                                                                 key.quantisation, key.groove, key.grooveStrength);
+            auto loopedGenerator = std::make_unique<LoopedMidiEventGenerator> (std::move (cachingGenerator),
+                                                                               getActiveNotes (state), clipRangeRaw, loopRangeRaw);
+            generator = std::make_unique<OffsetMidiEventGenerator> (std::move (loopedGenerator),
+                                                                    key.offset.inBeats(), getDynamicOffset (state));
+        }
+
+        const ContentKey key;
+        const std::shared_ptr<PlaybackState> state;
+        std::unique_ptr<MidiGenerator> generator;
+    };
+}
+
+//==============================================================================
+/** Plays a clip's Content for one LoopingMidiNode.
+    What it shares with the node it replaces is the PlaybackState, always, and the Content
+    if the clip hasn't changed. Everything else here belongs to this node alone.
+*/
 class GeneratorAndNoteList
 {
 public:
@@ -1160,75 +1231,54 @@ public:
                           const GrooveTemplate* groove_,
                           float grooveStrength_)
         : sequences (std::move (sequencesToUse)),
-          rawSequencesHash (std::hash<std::vector<juce::MidiMessageSequence>>{} (sequences)),
-          editRange (editRangeToUse),
-          loopRange (loopRangeToUse),
-          offset (offsetToUse),
-          quantisation (quantisation_),
-          groove (groove_ != nullptr ? *groove_ : GrooveTemplate()),
-          grooveStrength (grooveStrength_)
+          key { std::hash<std::vector<juce::MidiMessageSequence>>{} (sequences),
+                editRangeToUse.getStart(), loopRangeToUse, offsetToUse,
+                quantisation_, groove_ != nullptr ? *groove_ : GrooveTemplate(), grooveStrength_ },
+          editRange (editRangeToUse)
     {
         assert (sequences.size() > 0);
     }
 
-    /** Initialises the generator.
-        If previous is the one this is replacing and it plays the same sequences with the same
-        properties, its generator is used rather than creating a new one. The ActiveNoteList and
-        dynamic offset passed in must then be the ones previous uses, as its generator refers to them.
+    /** Initialises this with the state to play with.
+        If previous is the one this is replacing, stateToUse has to be the state it uses. Its
+        Content is then used if it has the same key, rather than making it again.
     */
-    void initialise (std::shared_ptr<ActiveNoteList> noteListToUse,
-                     bool clipPropertiesHaveChanged, size_t lastSequencesHash,
-                     std::shared_ptr<BeatDuration> dynamicOffsetBeatsToUse,
+    void initialise (std::shared_ptr<looping_midi_node::PlaybackState> stateToUse,
                      const GeneratorAndNoteList* previous)
     {
         if (isInitialised())
             return;
 
+        assert (stateToUse != nullptr);
         assert (sequences.size() > 0);
-        dynamicOffsetBeats = std::move (dynamicOffsetBeatsToUse);
-        shouldCreateMessagesForTime = noteListToUse == nullptr;
-        activeNoteList = noteListToUse ? std::move (noteListToUse)
-                                       : std::make_shared<ActiveNoteList>();
         controllerMessagesScratchBuffer.ensureStorageAllocated (32);
 
-        // Only the message thread sets these fields of previous, so they're safe to read while it's playing.
-        // The old and new graphs never process at the same time, so they can share the generator
-        if (previous != nullptr
-            && previous->isInitialised()
-            && previous->generator != nullptr
-            && rawSequencesHash == previous->rawSequencesHash
-            && hasSameContentAs (*previous))
-        {
-            jassert (activeNoteList == previous->activeNoteList);
-            jassert (dynamicOffsetBeats == previous->dynamicOffsetBeats);
-            jassert (! clipPropertiesHaveChanged && lastSequencesHash == previous->sequencesHash);
+        // Only the message thread sets previous's content, so it's safe to read while it's playing
+        const auto previousContent = previous != nullptr ? previous->content : nullptr;
+        jassert (previousContent == nullptr || previousContent->state == stateToUse);
 
-            generator = previous->generator;
-            sequencesHash = previous->sequencesHash;
-            sequences.clear();
-            initialised = true;
-            return;
+        // Nothing has been playing the clip, so notes that are on where it starts need playing
+        shouldCreateMessagesForTime = previousContent == nullptr;
+
+        if (previousContent != nullptr
+            && previousContent->state == stateToUse
+            && previousContent->key == key)
+        {
+            content = previousContent;
+        }
+        else
+        {
+            content = std::make_shared<looping_midi_node::Content> (key, std::move (stateToUse),
+                                                                    std::move (sequences), editRange);
+
+            // What the clip plays has changed, so notes left on that it no longer plays need stopping
+            shouldSendNoteOffsForNotesNoLongerPlaying = true;
         }
 
-        const EditBeatRange clipRangeRaw { editRange.getStart().inBeats(), editRange.getEnd().inBeats() };
-        const ClipBeatRange loopRangeRaw { loopRange.getStart().inBeats(), loopRange.getEnd().inBeats() };
-
-        if (! loopRangeRaw.isEmpty())
-            sequences = MidiHelpers::createLoopSection (std::move (sequences), loopRangeRaw);
-
-        sequencesHash = std::hash<std::vector<juce::MidiMessageSequence>>{} (sequences);
-
-        if (sequencesHash != lastSequencesHash || clipPropertiesHaveChanged)
-            shouldSendNoteOffsForNotesNoLongerPlaying = true;
-
-        auto cachingGenerator = std::make_unique<CachingMidiEventGenerator> (std::move (sequences),
-                                                                             std::move (quantisation), std::move (groove), grooveStrength);
-        auto loopedGenerator = std::make_unique<LoopedMidiEventGenerator> (std::move (cachingGenerator),
-                                                                           activeNoteList, clipRangeRaw, loopRangeRaw);
-        generator = std::make_shared<OffsetMidiEventGenerator> (std::move (loopedGenerator),
-                                                                offset.inBeats(), dynamicOffsetBeats);
-
-        initialised = true;
+        sequences = {};
+        activeNoteList = looping_midi_node::getActiveNotes (content->state);
+        dynamicOffsetBeats = looping_midi_node::getDynamicOffset (content->state);
+        generator = content->generator.get();
     }
 
     const std::shared_ptr<ActiveNoteList>& getActiveNoteList() const
@@ -1421,46 +1471,27 @@ public:
         }
     }
 
-    bool hasSameContentAs (const GeneratorAndNoteList& o) const
-    {
-        return editRange.getStart() == o.editRange.getStart()
-                && loopRange == o.loopRange
-                && offset == o.offset
-                && quantisation == o.quantisation
-                && groove == o.groove
-                && grooveStrength == o.grooveStrength;
-    }
-
-    size_t getSequencesHash() const
-    {
-        return sequencesHash;
-    }
-
     bool isInitialised() const
     {
-        return initialised;
+        return content != nullptr;
     }
 
-    /** Returns the generator in use, which might be shared with the one this replaced. */
+    /** Returns the generator in use, which is shared with the one this replaced if the clip hadn't changed. */
     const MidiGenerator* getGenerator() const
     {
-        return generator.get();
+        return generator;
     }
 
 private:
-    std::shared_ptr<ActiveNoteList> activeNoteList;
-    std::shared_ptr<MidiGenerator> generator;
-    std::shared_ptr<BeatDuration> dynamicOffsetBeats;
+    std::vector<juce::MidiMessageSequence> sequences;   // Only held until initialise is called
+    const looping_midi_node::ContentKey key;
+    const BeatRange editRange;
 
-    std::vector<juce::MidiMessageSequence> sequences;
-    const size_t rawSequencesHash;
-    size_t sequencesHash = 0;
-    const BeatRange editRange, loopRange;
-    const BeatDuration offset;
-    QuantisationType quantisation;
-    GrooveTemplate groove;
-    float grooveStrength = 0.0f;
-    bool initialised = false;
+    // Set by initialise. The rest refer to what the content holds
+    std::shared_ptr<looping_midi_node::Content> content;
+    std::shared_ptr<ActiveNoteList> activeNoteList;
+    std::shared_ptr<BeatDuration> dynamicOffsetBeats;
+    MidiGenerator* generator = nullptr;
 
     bool shouldCreateMessagesForTime = false, shouldSendNoteOffsForNotesNoLongerPlaying = false;
 
@@ -1507,8 +1538,10 @@ LoopingMidiNode::LoopingMidiNode (std::vector<juce::MidiMessageSequence> sequenc
     // -1 from the channel numbers end here as Range end is exclusive
     jassert (channelNumbers.getStart() > 0 && (channelNumbers.getEnd() - 1) <= 16);
 
-    // Create this now but don't initialise it until we know if we have to
-    // steal an old node's ActiveNoteList, this happens in prepareToPlay
+    playbackState = std::make_shared<looping_midi_node::PlaybackState>();
+
+    // Create this now but don't initialise it until we know if there's an
+    // old node whose state it has to carry on with, this happens in prepareToPlay
     generatorAndNoteList = std::make_unique<GeneratorAndNoteList> (std::move (sequences),
                                                                    editTimeRange,
                                                                    sequenceLoopRange,
@@ -1526,10 +1559,10 @@ const std::shared_ptr<ActiveNoteList>& LoopingMidiNode::getActiveNoteList() cons
 //==============================================================================
 void LoopingMidiNode::setDynamicOffsetBeats (BeatDuration newOffset)
 {
-    if (juce::approximatelyEqual (dynamicOffsetBeats->inBeats(), newOffset.inBeats()))
+    if (juce::approximatelyEqual (playbackState->dynamicOffset.inBeats(), newOffset.inBeats()))
         return;
 
-    (*dynamicOffsetBeats) = newOffset;
+    playbackState->dynamicOffset = newOffset;
 }
 
 void LoopingMidiNode::killActiveNotes (MidiMessageArray& dest, double timestampForNoteOffs)
@@ -1559,23 +1592,17 @@ void LoopingMidiNode::prepareToPlay (const tracktion::graph::PlaybackInitialisat
         return;
     }
 
-    std::shared_ptr<ActiveNoteList> activeNoteList;
-    bool clipPropertiesHaveChanged = false;
-    size_t lastSequencesHash = 0;
     const GeneratorAndNoteList* oldGeneratorAndNoteList = nullptr;
 
+    // Carry on with the state of the node this replaces, and with what it plays if that's the same
     if (auto oldNode = findNodeWithIDIfNonZero<LoopingMidiNode> (info.nodeGraphToReplace, getNodeProperties().nodeID))
     {
         midiSourceID = oldNode->midiSourceID;
-        activeNoteList = oldNode->generatorAndNoteList->getActiveNoteList();
-        clipPropertiesHaveChanged = ! generatorAndNoteList->hasSameContentAs (*oldNode->generatorAndNoteList);
-        lastSequencesHash = oldNode->generatorAndNoteList->getSequencesHash();
-        dynamicOffsetBeats = oldNode->dynamicOffsetBeats;
+        playbackState = oldNode->playbackState;
         oldGeneratorAndNoteList = oldNode->generatorAndNoteList.get();
     }
 
-    generatorAndNoteList->initialise (activeNoteList, clipPropertiesHaveChanged, lastSequencesHash, dynamicOffsetBeats,
-                                      oldGeneratorAndNoteList);
+    generatorAndNoteList->initialise (playbackState, oldGeneratorAndNoteList);
 }
 
 bool LoopingMidiNode::isReadyToProcess()

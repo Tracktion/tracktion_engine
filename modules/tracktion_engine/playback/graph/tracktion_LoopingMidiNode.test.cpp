@@ -556,7 +556,7 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
     // A rebuild reuses the generator only if the clip is unchanged
     {
         const QuantisationType noQuantisation;
-        auto dynamicOffset = std::make_shared<BeatDuration>();
+        auto playbackState = std::make_shared<looping_midi_node::PlaybackState>();
 
         auto createGenerator = [&] (juce::MidiMessageSequence seq, BeatDuration offset, const QuantisationType& quantisation)
         {
@@ -566,18 +566,17 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
 
         auto rebuild = [&] (GeneratorAndNoteList& newOne, const GeneratorAndNoteList& oldOne)
         {
-            newOne.initialise (oldOne.getActiveNoteList(), ! newOne.hasSameContentAs (oldOne),
-                               oldOne.getSequencesHash(), dynamicOffset, &oldOne);
+            newOne.initialise (playbackState, &oldOne);
         };
 
         auto original = createGenerator (createSequence (60), 0_bd, noQuantisation);
-        original->initialise (nullptr, false, 0, dynamicOffset, nullptr);
+        original->initialise (playbackState, nullptr);
         REQUIRE (original->getGenerator() != nullptr);
 
         auto unchanged = createGenerator (createSequence (60), 0_bd, noQuantisation);
         rebuild (*unchanged, *original);
         CHECK (unchanged->getGenerator() == original->getGenerator());
-        CHECK_EQ (unchanged->getSequencesHash(), original->getSequencesHash());
+        CHECK (unchanged->getActiveNoteList() == original->getActiveNoteList());
 
         // A chain of unchanged rebuilds keeps the same one
         auto unchangedAgain = createGenerator (createSequence (60), 0_bd, noQuantisation);
@@ -588,6 +587,7 @@ TEST_CASE ("LoopingMidiNode graph rebuilds")
         rebuild (*changedNotes, *original);
         CHECK (changedNotes->getGenerator() != nullptr);
         CHECK (changedNotes->getGenerator() != original->getGenerator());
+        CHECK (changedNotes->getActiveNoteList() == original->getActiveNoteList());
 
         auto changedOffset = createGenerator (createSequence (60), 0.25_bd, noQuantisation);
         rebuild (*changedOffset, *original);
