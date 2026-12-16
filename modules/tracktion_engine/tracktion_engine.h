@@ -407,6 +407,7 @@ namespace tracktion::inline engine
     class MidiNote;
     class AutomationCurveSource;
     struct Modifier;
+    class ModifierManager;
     class MidiTimecodeGenerator;
     class MidiClockGenerator;
     class MidiOutputDeviceInstance;
@@ -495,6 +496,7 @@ namespace tracktion::inline engine
 #include "model/automation/modifiers/tracktion_MIDITrackerModifier.h"
 #include "model/automation/modifiers/tracktion_RandomModifier.h"
 #include "model/automation/modifiers/tracktion_StepModifier.h"
+#include "model/automation/tracktion_ModifierManager.h"
 
 #include "model/export/tracktion_Exportable.h"
 

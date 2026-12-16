@@ -383,8 +383,7 @@ TEST_SUITE ("tracktion_engine")
 
     TEST_CASE ("Custom Modifier types")
     {
-        // An app can add its own Modifier type through its EngineBehaviour and
-        // adjust the value an assignment uses with getSourceValue
+        // An app can add its own Modifier type by registering it with the ModifierManager
         static const juce::Identifier constantModifierType ("CONSTANTMODIFIER");
 
         struct ConstantModifier : public Modifier
@@ -424,14 +423,7 @@ TEST_SUITE ("tracktion_engine")
                     return false;
                 }
 
-                float getSourceValue (float sourceValue) override
-                {
-                    const auto v = sourceValueOverride.load();
-                    return v >= 0.0f ? v : sourceValue;
-                }
-
                 const EditItemID modifierID;
-                std::atomic<float> sourceValueOverride { -1.0f };
             };
 
             AutomatableParameter::ModifierAssignment* createAssignment (const juce::ValueTree& v) override
@@ -442,30 +434,27 @@ TEST_SUITE ("tracktion_engine")
             std::atomic<int> numBuffersProcessed { 0 };
         };
 
-        struct CustomModifierBehaviour : public EngineBehaviour
+        struct NoDeviceManagerBehaviour : public EngineBehaviour
         {
             bool autoInitialiseDeviceManager() override     { return false; }
-
-            bool isCustomModifierType (const juce::Identifier& type) override
-            {
-                return type == constantModifierType;
-            }
-
-            Modifier::Ptr createCustomModifier (Edit& e, const juce::ValueTree& v) override
-            {
-                if (v.hasType (constantModifierType))
-                    return new ConstantModifier (e, v);
-
-                return {};
-            }
         };
 
         // NB: this temporarily becomes Engine::instance; safe here because the engine
         // TestRunner never calls Engine::getInstance() and other tests use getEngines().
-        Engine engine { juce::String ("tracktion_custom_modifier_test"), nullptr, std::make_unique<CustomModifierBehaviour>() };
+        // A type is registered with one Engine, so the test uses its own
+        Engine engine { juce::String ("tracktion_custom_modifier_test"), nullptr, std::make_unique<NoDeviceManagerBehaviour>() };
+        auto& otherEngine = *Engine::getEngines()[0];
+        REQUIRE (&otherEngine != &engine);
 
+        // The engine's own Modifiers are registered in the same way
+        CHECK (ModifierList::isModifier (engine, IDs::LFO));
+        CHECK (ModifierList::isModifier (otherEngine, IDs::LFO));
+
+        CHECK (! ModifierList::isModifier (engine, constantModifierType));
+        engine.getModifierManager().createBuiltInType<ConstantModifier> (constantModifierType);
         CHECK (ModifierList::isModifier (engine, constantModifierType));
-        CHECK (! ModifierList::isModifier (constantModifierType));
+        CHECK (! ModifierList::isModifier (otherEngine, constantModifierType));
+        CHECK (ModifierList::isModifier (constantModifierType));
 
         const juce::TemporaryFile tempFile (".tracktionedit");
         const auto editFile = tempFile.getFile();
@@ -506,14 +495,6 @@ TEST_SUITE ("tracktion_engine")
             edit->dispatchPendingUpdatesSynchronously();
             process (*player, 0.1s);
             CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.5f) <= 0.001f);
-
-            // The assignment can change the source value it uses
-            auto constantAssignment = dynamic_cast<ConstantModifier::Assignment*> (assignment.get());
-            REQUIRE (constantAssignment != nullptr);
-            constantAssignment->sourceValueOverride = 0.25f;
-            process (*player, 0.1s);
-            CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.25f) <= 0.001f);
-            constantAssignment->sourceValueOverride = -1.0f;
 
             player.reset();
             EditFileOperations (*edit).save (true, true, false);

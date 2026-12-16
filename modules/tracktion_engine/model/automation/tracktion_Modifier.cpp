@@ -242,14 +242,16 @@ ModifierList::~ModifierList()
 
 bool ModifierList::isModifier (const juce::Identifier& i)
 {
-    return i == IDs::LFO || i == IDs::BREAKPOINTOSCILLATOR
-        || i == IDs::STEP || i == IDs::ENVELOPEFOLLOWER
-        || i == IDs::RANDOM || i == IDs::MIDITRACKER;
+    for (auto engine : Engine::getEngines())
+        if (isModifier (*engine, i))
+            return true;
+
+    return false;
 }
 
 bool ModifierList::isModifier (Engine& engine, const juce::Identifier& i)
 {
-    return isModifier (i) || engine.getEngineBehaviour().isCustomModifierType (i);
+    return engine.getModifierManager().isModifierType (i);
 }
 
 juce::ReferenceCountedArray<Modifier> ModifierList::getModifiers() const
@@ -313,21 +315,10 @@ Modifier* ModifierList::createNewObject (const juce::ValueTree& v)
 
     if (m == nullptr)
     {
-        if (v.hasType (IDs::LFO))                         m = new LFOModifier (edit, v);
-        else if (v.hasType (IDs::BREAKPOINTOSCILLATOR))   m = new BreakpointOscillatorModifier (edit, v);
-        else if (v.hasType (IDs::STEP))                   m = new StepModifier (edit, v);
-        else if (v.hasType (IDs::ENVELOPEFOLLOWER))       m = new EnvelopeFollowerModifier (edit, v);
-        else if (v.hasType (IDs::RANDOM))                 m = new RandomModifier (edit, v);
-        else if (v.hasType (IDs::MIDITRACKER))            m = new MIDITrackerModifier (edit, v);
-        else                                              m = edit.engine.getEngineBehaviour().createCustomModifier (edit, v);
+        m = edit.engine.getModifierManager().createModifier (edit, v);
 
-        // isCustomModifierType returned true for a type createCustomModifier couldn't create,
-        // or it created a Modifier that doesn't use the state it was given
-        if (m == nullptr || m->state != v)
-        {
-            jassertfalse;
+        if (m == nullptr)
             return nullptr;
-        }
 
         m->initialise();
     }

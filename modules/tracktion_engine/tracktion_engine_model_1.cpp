@@ -63,6 +63,7 @@ using namespace std::literals;
 #include "model/automation/modifiers/tracktion_MIDITrackerModifier.cpp"
 #include "model/automation/modifiers/tracktion_RandomModifier.cpp"
 #include "model/automation/modifiers/tracktion_StepModifier.cpp"
+#include "model/automation/tracktion_ModifierManager.cpp"
 
 #include "model/clips/tracktion_ArrangerClip.cpp"
 #include "model/clips/tracktion_AudioClipBase.cpp"

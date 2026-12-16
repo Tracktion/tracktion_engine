@@ -172,8 +172,7 @@ struct ModifierAutomationSource : public AutomationModifierSource
         if (deltaTime > 0s && deltaTime < Modifier::maxHistoryTime)
             baseValue = modifier->getValueAt (deltaTime);
 
-        return AutomationScaleHelpers::mapValue (assignment->getSourceValue (baseValue),
-                                                 assignment->offset, assignment->value, assignment->curve);
+        return AutomationScaleHelpers::mapValue (baseValue, assignment->offset, assignment->value, assignment->curve);
     }
 
     const Modifier::Ptr modifier;
@@ -666,18 +665,6 @@ struct AutomatableParameter::AutomationSourceList  : private ValueTreeObjectList
             parameter.curveSource->triggerAsyncIteratorUpdate();
     }
 
-    static bool hasAutomationSources (const juce::ValueTree& stateToCheck)
-    {
-        for (auto v : stateToCheck)
-            if (isAutomationSourceType (v))
-                return true;
-
-        return false;
-    }
-
-    /** Like hasAutomationSources but also finds custom Modifier types.
-        @see EngineBehaviour::isCustomModifierType
-    */
     static bool hasAutomationSources (Edit& edit, const juce::ValueTree& stateToCheck)
     {
         for (auto v : stateToCheck)
@@ -769,17 +756,10 @@ private:
         }
     }
 
-    static bool isAutomationSourceType (const juce::ValueTree& v)
-    {
-        return v.hasType (IDs::LFO) || v.hasType (IDs::BREAKPOINTOSCILLATOR) || v.hasType (IDs::MACRO)
-            || v.hasType (IDs::STEP) || v.hasType (IDs::ENVELOPEFOLLOWER) || v.hasType (IDs::RANDOM)
-            || v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE);
-    }
-
     static bool isAutomationSourceType (Edit& edit, const juce::ValueTree& v)
     {
-        return isAutomationSourceType (v)
-            || edit.engine.getEngineBehaviour().isCustomModifierType (v.getType());
+        return v.hasType (IDs::MACRO) || v.hasType (IDs::AUTOMATIONCURVE)
+            || ModifierList::isModifier (edit.engine, v.getType());
     }
 
     bool isSuitableType (const juce::ValueTree& v) const override
@@ -1281,7 +1261,7 @@ void AutomatableParameter::valueTreeChildAdded (juce::ValueTree& parent, juce::V
     if (parent == modifiersState
         && ! automationSourceList
         && ! getEdit().isLoading()
-        && AutomationSourceList::hasAutomationSources (modifiersState))
+        && AutomationSourceList::hasAutomationSources (getEdit(), modifiersState))
         getAutomationSourceList();
 
     if (parent == getCurve().state || parent == modifiersState)
