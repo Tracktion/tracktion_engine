@@ -1257,6 +1257,14 @@ void AutomatableParameter::valueTreePropertyChanged (juce::ValueTree& v, const j
 
 void AutomatableParameter::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& newChild)
 {
+    // An assignment added straight to the tree (e.g. by undo or a mirrored Edit) needs the
+    // source list to exist, otherwise nothing picks it up and the parameter isn't modulated
+    if (parent == modifiersState
+        && ! automationSourceList
+        && ! getEdit().isLoading()
+        && AutomationSourceList::hasAutomationSources (modifiersState))
+        getAutomationSourceList();
+
     if (parent == getCurve().state || parent == modifiersState)
         curveHasChanged();
     else if (parent == getCurve().parentState)
