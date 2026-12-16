@@ -172,7 +172,8 @@ struct ModifierAutomationSource : public AutomationModifierSource
         if (deltaTime > 0s && deltaTime < Modifier::maxHistoryTime)
             baseValue = modifier->getValueAt (deltaTime);
 
-        return AutomationScaleHelpers::mapValue (baseValue, assignment->offset, assignment->value, assignment->curve);
+        return AutomationScaleHelpers::mapValue (assignment->getSourceValue (baseValue),
+                                                 assignment->offset, assignment->value, assignment->curve);
     }
 
     const Modifier::Ptr modifier;

@@ -384,6 +384,7 @@ TEST_SUITE ("tracktion_engine")
     TEST_CASE ("Custom Modifier types")
     {
         // An app can add its own Modifier type by registering it with the ModifierManager
+        // and adjust the value an assignment uses with getSourceValue
         static const juce::Identifier constantModifierType ("CONSTANTMODIFIER");
 
         struct ConstantModifier : public Modifier
@@ -423,7 +424,14 @@ TEST_SUITE ("tracktion_engine")
                     return false;
                 }
 
+                float getSourceValue (float sourceValue) override
+                {
+                    const auto v = sourceValueOverride.load();
+                    return v >= 0.0f ? v : sourceValue;
+                }
+
                 const EditItemID modifierID;
+                std::atomic<float> sourceValueOverride { -1.0f };
             };
 
             AutomatableParameter::ModifierAssignment* createAssignment (const juce::ValueTree& v) override
@@ -495,6 +503,14 @@ TEST_SUITE ("tracktion_engine")
             edit->dispatchPendingUpdatesSynchronously();
             process (*player, 0.1s);
             CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.5f) <= 0.001f);
+
+            // The assignment can change the source value it uses
+            auto constantAssignment = dynamic_cast<ConstantModifier::Assignment*> (assignment.get());
+            REQUIRE (constantAssignment != nullptr);
+            constantAssignment->sourceValueOverride = 0.25f;
+            process (*player, 0.1s);
+            CHECK (std::abs (getCurrentNormalisedValue (*volParam) - 0.25f) <= 0.001f);
+            constantAssignment->sourceValueOverride = -1.0f;
 
             player.reset();
             EditFileOperations (*edit).save (true, true, false);
