@@ -156,8 +156,15 @@ public:
     /** Destructor. */
     ~ModifierList() override;
 
-    /** Tests whether the Identifier is of a known Modifier type. */
+    /** Tests whether the Identifier is of a Modifier type registered with any Engine.
+        Prefer the overload that takes an Engine if you have one.
+    */
     static bool isModifier (const juce::Identifier&);
+
+    /** Tests whether the Identifier is of a Modifier type registered with the Engine.
+        @see ModifierManager
+    */
+    static bool isModifier (Engine&, const juce::Identifier&);
 
     /** Returns all the Modifiers in the list. */
     juce::ReferenceCountedArray<Modifier> getModifiers() const;

@@ -317,12 +317,7 @@ struct Edit::TreeWatcher   : public juce::ValueTree::Listener
              || c.hasType (IDs::MACROPARAMETERS)
              || c.hasType (IDs::MACROPARAMETER)
              || p.hasType (IDs::MAPPEDPARAMETER)
-             || c.hasType (IDs::LFO)
-             || c.hasType (IDs::BREAKPOINTOSCILLATOR)
-             || c.hasType (IDs::STEP)
-             || c.hasType (IDs::ENVELOPEFOLLOWER)
-             || c.hasType (IDs::RANDOM)
-             || c.hasType (IDs::MIDITRACKER)
+             || ModifierList::isModifier (edit.engine, c.getType())
              || p.hasType (IDs::LOOPINFO)
              || p.hasType (IDs::PATTERN))
         {

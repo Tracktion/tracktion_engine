@@ -172,7 +172,8 @@ struct ModifierAutomationSource : public AutomationModifierSource
         if (deltaTime > 0s && deltaTime < Modifier::maxHistoryTime)
             baseValue = modifier->getValueAt (deltaTime);
 
-        return AutomationScaleHelpers::mapValue (baseValue, assignment->offset, assignment->value, assignment->curve);
+        return AutomationScaleHelpers::mapValue (assignment->getSourceValue (baseValue),
+                                                 assignment->offset, assignment->value, assignment->curve);
     }
 
     const Modifier::Ptr modifier;
@@ -665,10 +666,10 @@ struct AutomatableParameter::AutomationSourceList  : private ValueTreeObjectList
             parameter.curveSource->triggerAsyncIteratorUpdate();
     }
 
-    static bool hasAutomationSources (const juce::ValueTree& stateToCheck)
+    static bool hasAutomationSources (Edit& edit, const juce::ValueTree& stateToCheck)
     {
         for (auto v : stateToCheck)
-            if (isAutomationSourceType (v))
+            if (isAutomationSourceType (edit, v))
                 return true;
 
         return false;
@@ -756,16 +757,15 @@ private:
         }
     }
 
-    static bool isAutomationSourceType (const juce::ValueTree& v)
+    static bool isAutomationSourceType (Edit& edit, const juce::ValueTree& v)
     {
-        return v.hasType (IDs::LFO) || v.hasType (IDs::BREAKPOINTOSCILLATOR) || v.hasType (IDs::MACRO)
-            || v.hasType (IDs::STEP) || v.hasType (IDs::ENVELOPEFOLLOWER) || v.hasType (IDs::RANDOM)
-            || v.hasType (IDs::MIDITRACKER) || v.hasType (IDs::AUTOMATIONCURVE);
+        return v.hasType (IDs::MACRO) || v.hasType (IDs::AUTOMATIONCURVE)
+            || ModifierList::isModifier (edit.engine, v.getType());
     }
 
     bool isSuitableType (const juce::ValueTree& v) const override
     {
-        if (isAutomationSourceType (v))
+        if (isAutomationSourceType (parameter.getEdit(), v))
         {
             // Old LFOs will have a paramID field that is a name. We'll convert it when we create the ModifierAutomationSource
             const auto isLegacyLFO = [&, this] { return v.hasType (IDs::LFO) && v[IDs::paramID].toString() == parameter.paramName; };
@@ -1179,7 +1179,7 @@ void AutomatableParameter::updateStream()
 {
     curveSource->updateIteratorIfNeeded();
 
-    if (automationSourceList || AutomationSourceList::hasAutomationSources (modifiersState))
+    if (automationSourceList || AutomationSourceList::hasAutomationSources (getEdit(), modifiersState))
         getAutomationSourceList()
             .visitSources ([] (AutomationSource& m)
                            {
@@ -1262,7 +1262,7 @@ void AutomatableParameter::valueTreeChildAdded (juce::ValueTree& parent, juce::V
     if (parent == modifiersState
         && ! automationSourceList
         && ! getEdit().isLoading()
-        && AutomationSourceList::hasAutomationSources (modifiersState))
+        && AutomationSourceList::hasAutomationSources (getEdit(), modifiersState))
         getAutomationSourceList();
 
     if (parent == getCurve().state || parent == modifiersState)

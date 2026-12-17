@@ -74,6 +74,7 @@ public:
     AudioFileManager& getAudioFileManager() const;                      ///< Returns the AudioFileManager instance.
     MidiLearnState& getMidiLearnState() const;                          ///< Returns the MidiLearnState instance.
     PluginManager& getPluginManager() const;                            ///< Returns the PluginManager instance.
+    ModifierManager& getModifierManager() const;                        ///< Returns the ModifierManager instance.
     EditDeleter& getEditDeleter() const;                                ///< Returns the EditDeleter instance.
     RecordingThumbnailManager& getRecordingThumbnailManager() const;    ///< Returns the RecordingThumbnailManager instance.
     WaveInputRecordingThread& getWaveInputRecordingThread() const;      ///< Returns the WaveInputRecordingThread instance.
@@ -104,6 +105,7 @@ private:
     std::unique_ptr<AudioFileManager> audioFileManager;
     std::unique_ptr<MidiLearnState> midiLearnState;
     std::unique_ptr<PluginManager> pluginManager;
+    std::unique_ptr<ModifierManager> modifierManager;
     std::unique_ptr<EditDeleter> editDeleter;
     std::unique_ptr<RecordingThumbnailManager> recordingThumbnailManager;
     std::unique_ptr<WaveInputRecordingThread> waveInputRecordingThread;

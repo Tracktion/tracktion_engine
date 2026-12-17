@@ -67,6 +67,7 @@ void Engine::initialise()
     externalControllerManager  = std::unique_ptr<ExternalControllerManager> (new ExternalControllerManager (*this));
     backgroundJobManager       = std::make_unique<BackgroundJobManager>();
     pluginManager              = std::make_unique<PluginManager> (*this);
+    modifierManager            = std::make_unique<ModifierManager>();
 
     if (engineBehaviour->autoInitialiseDeviceManager())
     {
@@ -76,6 +77,7 @@ void Engine::initialise()
     }
 
     pluginManager->initialise();
+    modifierManager->initialise();
     getProjectManager().initialise();
 
     externalControllerManager->initialise();
@@ -119,6 +121,7 @@ Engine::~Engine()
     cleanUpDanglingPlugins();
     ARAFileReader::cleanUpOnShutdown();
     pluginManager.reset();
+    modifierManager.reset();
 
     temporaryFileManager.reset();
     projectManager.reset();
@@ -232,6 +235,12 @@ PluginManager& Engine::getPluginManager() const
 {
     jassert (pluginManager != nullptr);
     return *pluginManager;
+}
+
+ModifierManager& Engine::getModifierManager() const
+{
+    jassert (modifierManager != nullptr);
+    return *modifierManager;
 }
 
 EditDeleter& Engine::getEditDeleter() const
