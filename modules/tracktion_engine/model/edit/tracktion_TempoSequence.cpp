@@ -360,7 +360,7 @@ void TempoSequence::insertSpaceIntoSequence (TimePosition time, TimeDuration amo
 {
     // there may be a temp change at this time so we need to find the tempo to the left of it hence the nudge
     time = time - TimeDuration::fromSeconds (0.00001);
-    const auto beatsToInsert = BeatDuration::fromBeats (getBeatsPerSecondAt (time) * amountOfSpaceInSeconds.inSeconds());
+    const auto beatsToInsert = BeatDuration::fromBeats (getTimeSigBeatsPerSecondAt (time) * amountOfSpaceInSeconds.inSeconds());
 
     // Move timesig settings
     {
@@ -484,15 +484,21 @@ double TempoSequence::getBpmAt (TimePosition time) const
     return internalSequence.getBpmAt (time);
 }
 
+double TempoSequence::getQuarterNotesPerSecondAt (TimePosition time) const
+{
+    return getBpmAt (time) / 60.0;
+}
+
+double TempoSequence::getTimeSigBeatsPerSecondAt (TimePosition time) const
+{
+    updateTempoDataIfNeeded();
+    return internalSequence.getBeatsPerSecondAt (time).v;
+}
+
 double TempoSequence::getBeatsPerSecondAt (TimePosition time, bool lengthOfOneBeatDependsOnTimeSignature) const
 {
-    if (lengthOfOneBeatDependsOnTimeSignature)
-    {
-        updateTempoDataIfNeeded();
-        return internalSequence.getBeatsPerSecondAt (time).v;
-    }
-
-    return getBpmAt (time) / 60.0;
+    return lengthOfOneBeatDependsOnTimeSignature ? getTimeSigBeatsPerSecondAt (time)
+                                                 : getQuarterNotesPerSecondAt (time);
 }
 
 bool TempoSequence::isTripletsAtTime (TimePosition time) const
@@ -784,9 +790,11 @@ void EditTimecodeRemapperSnapshot::remapEdit (Edit& ed)
 
             auto pos = c->getPosition();
 
+            // Any change has to be applied, however small, as dragging a tempo makes many small
+            // changes and skipping them would leave the clip off its beats
             if (std::abs ((pos.getStart() - newStart).inSeconds())
                  + std::abs ((pos.getEnd() - newEnd).inSeconds())
-                 + std::abs ((pos.getOffset() - newOffset).inSeconds()) > 0.001)
+                 + std::abs ((pos.getOffset() - newOffset).inSeconds()) > 1.0e-9)
             {
                 if (c->getSyncType() == Clip::syncAbsolute)
                     continue;
@@ -912,6 +920,34 @@ TEST_SUITE ("tracktion_engine")
             checkBarsAndBeats (pos, 1, 0);
             pos.add (1_bd);
         }
+    }
+
+    TEST_CASE ("TimeSigSetting: setStringTimeSig ignores time signatures without a numerator or denominator")
+    {
+        auto edit = Edit::createSingleTrackEdit (*Engine::getEngines().getFirst());
+        auto timeSig = edit->tempoSequence.getTimeSig (0);
+        REQUIRE (timeSig != nullptr);
+
+        timeSig->setStringTimeSig ("7/8");
+        CHECK_EQ (timeSig->getStringTimeSig(), "7/8");
+
+        timeSig->setStringTimeSig (" 6 / 4 ");
+        CHECK_EQ (timeSig->getStringTimeSig(), "6/4");
+
+        for (auto invalid : { "0/0", "4/0", "0/4", "4/", "/4", "/", "4/x", "x/4", "-3/4", "3/-4", "5", "" })
+        {
+            CAPTURE (invalid);
+            timeSig->setStringTimeSig (invalid);
+            CHECK_EQ (timeSig->getStringTimeSig(), "6/4");
+        }
+
+        // A denominator of 0 from elsewhere, e.g. a loaded Edit, doesn't reach the sequence
+        timeSig->denominator = 0;
+        auto pos = createPosition (edit->tempoSequence);
+        pos.set (1_tp);
+        CHECK_GT (pos.getTimeSignature().denominator, 0);
+        CHECK (std::isfinite (pos.getPPQTimeOfBarStart()));
+        CHECK (std::isfinite (pos.addBars (1).inSeconds()));
     }
 
     TEST_CASE ("TempoSequence: Modification tests")

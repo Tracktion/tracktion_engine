@@ -77,7 +77,10 @@ namespace tempo
     };
 
     //==============================================================================
-    /** Represents a change in time signature at a specific beat. */
+    /** Represents a change in time signature at a specific beat.
+        A change of numerator or denominator always starts a new bar, so one that isn't on
+        a barline cuts the bar before it short.
+    */
     struct TimeSigChange
     {
         BeatPosition startBeat;      /**< The position of the change. */
@@ -106,7 +109,10 @@ namespace tempo
                                      eighth-note (0.25s) */
         isAlwaysACrotchet       /**< Signifies the length of one beat always depends only the current BPM at that
                                      point in the edit, so where the BPM = 120, one beat is always 0.5s, regardless of
-                                     the time-sig. E.g. 7/4 is treated the same as 7/8/ */
+                                     the time-sig. E.g. a beat in 7/8 is the same length as one in 7/4.
+                                     A bar is still numerator divisions of the time signature long (so a bar of 7/8
+                                     is 3.5 beats), BarsAndBeats::beats counts those divisions and PPQ counts
+                                     quarter notes, as in the other mode. */
     };
 
     //==============================================================================
@@ -230,7 +236,9 @@ namespace tempo
             /** Increments the position by a number of beats. */
             TimePosition add (BeatDuration);
 
-            /** Increments the position by a number of bars. */
+            /** Increments the position by a number of bars, keeping the number of beats into the bar.
+                If the new bar is too short for that, the position carries on in to the next one.
+            */
             TimePosition addBars (int bars);
 
             /** Moves the position to the next change.
@@ -364,13 +372,43 @@ struct Sequence::Section
     double ppqAtStart;
     TimePosition timeOfFirstBar;
     BeatDuration beatsUntilFirstBar;
-    int barNumberOfFirstBar, numerator, prevNumerator, denominator;
+    int barNumberOfFirstBar, numerator, denominator;
+    double beatsPerDivision;    // The beats in one division of the time signature: 1 if LengthOfOneBeat::dependsOnTimeSignature
     bool triplets;
     Key key;
 };
 
 namespace details
 {
+    /** The number of beats in a bar of a section. */
+    inline double getBeatsPerBar (const Sequence::Section& it)
+    {
+        return it.numerator * it.beatsPerDivision;
+    }
+
+    /** Converts a number of beats in a section to quarter notes. */
+    inline double toPPQ (const Sequence::Section& it, double beats)
+    {
+        return 4.0 * (beats / it.beatsPerDivision) / it.denominator;
+    }
+
+    /** Returns the bars and beats of a time in a section. */
+    inline BarsAndBeats toBarsAndBeats (const Sequence::Section& it, TimePosition time)
+    {
+        const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
+        const auto beatsPerBar = getBeatsPerBar (it);
+        const auto bars = it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / beatsPerBar);
+
+        if (beatsSinceFirstBar < 0)
+            return { bars,
+                     BeatDuration::fromBeats (std::fmod (std::fmod (beatsSinceFirstBar, beatsPerBar) + beatsPerBar, beatsPerBar) / it.beatsPerDivision),
+                     it.numerator };
+
+        return { bars,
+                 BeatDuration::fromBeats (std::fmod (beatsSinceFirstBar, beatsPerBar) / it.beatsPerDivision),
+                 it.numerator };
+    }
+
     inline BeatPosition toBeats (const std::vector<Sequence::Section>& sections, TimePosition time)
     {
         for (int i = (int) sections.size(); --i > 0;)
@@ -405,12 +443,11 @@ namespace details
         {
             const auto& it = sections[(size_t) i];
 
-            if (it.barNumberOfFirstBar == barsBeats.bars + 1
-                  && barsBeats.beats.inBeats() >= it.prevNumerator - it.beatsUntilFirstBar.inBeats())
-                return it.timeOfFirstBar - it.secondsPerBeat * (BeatDuration::fromBeats (it.prevNumerator) - barsBeats.beats);
-
             if (it.barNumberOfFirstBar <= barsBeats.bars || i == 0)
-                return it.timeOfFirstBar + it.secondsPerBeat * (BeatDuration::fromBeats (((barsBeats.bars - it.barNumberOfFirstBar) * it.numerator)) + barsBeats.beats);
+                return toTime (sections,
+                               it.startBeat + it.beatsUntilFirstBar
+                                + BeatDuration::fromBeats (((barsBeats.bars - it.barNumberOfFirstBar) * it.numerator) * it.beatsPerDivision)
+                                + BeatDuration::fromBeats (barsBeats.beats.inBeats() * it.beatsPerDivision));
         }
 
         return {};
@@ -423,18 +460,7 @@ namespace details
             auto& it = sections[(size_t) i];
 
             if (it.startTime <= time || i == 0)
-            {
-                const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
-
-                if (beatsSinceFirstBar < 0)
-                    return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                             BeatDuration::fromBeats (std::fmod (std::fmod (beatsSinceFirstBar, it.numerator) + it.numerator, it.numerator)),
-                             it.numerator };
-
-                return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                         BeatDuration::fromBeats (std::fmod (beatsSinceFirstBar, it.numerator)),
-                         it.numerator };
-            }
+                return toBarsAndBeats (it, time);
         }
 
         return { 0, {} };
@@ -493,6 +519,13 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
     assert (timeSigs[0].startBeat == BeatPosition());
     assert (keys[0].startBeat == BeatPosition());
 
+    // A time signature with no beats or no note value has no bar length
+    for (auto& timeSig : timeSigs)
+    {
+        timeSig.numerator = std::max (1, timeSig.numerator);
+        timeSig.denominator = std::max (1, timeSig.denominator);
+    }
+
     // Find the beats with changes
     std::vector<BeatPosition> beatsWithChanges;
     beatsWithChanges.reserve (tempos.size() + timeSigs.size() + keys.size());
@@ -541,7 +574,25 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
     auto currTimeSig = timeSigs[timeSigIdx++];
     auto currKey     = keys[keyIdx++];
 
+    // The barline the current time signature counts its bars from
+    BeatPosition timeSigBarline;
+    int timeSigBarNumber = 0;
+
     const bool useDenominator = lengthOfOneBeat == LengthOfOneBeat::dependsOnTimeSignature;
+
+    // Leaves the default mode's hash as it was
+    if (! useDenominator)
+        hash_combine (hashCode, lengthOfOneBeat);
+
+    auto getBeatsPerDivision = [&] (const TimeSigChange& timeSig)
+    {
+        return useDenominator ? 1.0 : 4.0 / timeSig.denominator;
+    };
+
+    auto getNumBarsUntil = [&] (BeatPosition beat)
+    {
+        return (int) std::ceil ((beat - timeSigBarline).inBeats() / (currTimeSig.numerator * getBeatsPerDivision (currTimeSig)) - 1.0e-5);
+    };
 
     for (size_t i = 0; i < beatsWithChanges.size(); ++i)
     {
@@ -552,7 +603,17 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
             currTempo = tempos[tempoIdx++];
 
         if (timeSigIdx < timeSigs.size() && timeSigs[timeSigIdx].startBeat == currentBeat)
-            currTimeSig = timeSigs[timeSigIdx++];
+        {
+            const auto& newTimeSig = timeSigs[timeSigIdx++];
+
+            if (newTimeSig.numerator != currTimeSig.numerator || newTimeSig.denominator != currTimeSig.denominator)
+            {
+                timeSigBarNumber += getNumBarsUntil (currentBeat);
+                timeSigBarline = currentBeat;
+            }
+
+            currTimeSig = newTimeSig;
+        }
 
         if (keyIdx < keys.size() && keys[keyIdx].startBeat == currentBeat)
             currKey = keys[keyIdx++];
@@ -576,8 +637,8 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
 
             it.bpm              = bpm;
             it.numerator        = currTimeSig.numerator;
-            it.prevNumerator    = it.numerator;
             it.denominator      = currTimeSig.denominator;
+            it.beatsPerDivision = getBeatsPerDivision (currTimeSig);
             it.triplets         = currTimeSig.triplets;
             it.startTime        = time;
             it.startBeat        = beatNum;
@@ -587,42 +648,14 @@ inline Sequence::Sequence (std::vector<TempoChange> tempos, std::vector<TimeSigC
             it.beatsPerSecond   = 1.0 / it.secondsPerBeat;
 
             it.ppqAtStart = ppq;
-            ppq += 4 * numBeats.inBeats() / it.denominator;
+            ppq += details::toPPQ (it, numBeats.inBeats());
 
             it.key              = currKey.key;
 
-            if (sections.empty())
-            {
-                it.barNumberOfFirstBar = 0;
-                it.beatsUntilFirstBar = {};
-                it.timeOfFirstBar = {};
-            }
-            else
-            {
-                const auto& prevSection = sections[sections.size() - 1];
-
-                const auto beatsSincePreviousBarUntilStart = (time - prevSection.timeOfFirstBar) * prevSection.beatsPerSecond;
-                const auto barsSincePrevBar = (int) std::ceil (beatsSincePreviousBarUntilStart.inBeats() / prevSection.numerator - 1.0e-5);
-
-                it.barNumberOfFirstBar = prevSection.barNumberOfFirstBar + barsSincePrevBar;
-
-                const auto beatNumInEditOfNextBar = BeatPosition::fromBeats ((int) std::lround ((prevSection.startBeat + prevSection.beatsUntilFirstBar).inBeats())
-                                                                             + (barsSincePrevBar * prevSection.numerator));
-
-                it.beatsUntilFirstBar = beatNumInEditOfNextBar - it.startBeat;
-                it.timeOfFirstBar = time + it.beatsUntilFirstBar * it.secondsPerBeat;
-
-                for (int j = (int) sections.size(); --j >= 0;)
-                {
-                    auto& tempo = sections[(size_t) j];
-
-                    if (tempo.barNumberOfFirstBar < it.barNumberOfFirstBar)
-                    {
-                        it.prevNumerator = tempo.numerator;
-                        break;
-                    }
-                }
-            }
+            const auto numBarsUntilFirstBar = getNumBarsUntil (it.startBeat);
+            it.barNumberOfFirstBar = timeSigBarNumber + numBarsUntilFirstBar;
+            it.beatsUntilFirstBar = timeSigBarline + BeatDuration::fromBeats ((numBarsUntilFirstBar * it.numerator) * it.beatsPerDivision) - it.startBeat;
+            it.timeOfFirstBar = time + it.beatsUntilFirstBar * it.secondsPerBeat;
 
             sections.push_back (it);
 
@@ -774,17 +807,7 @@ inline BeatPosition Sequence::Position::getBeats() const
 
 inline BarsAndBeats Sequence::Position::getBarsBeats() const
 {
-    const auto& it = sequence.sections[index];
-    const auto beatsSinceFirstBar = ((time - it.timeOfFirstBar) * it.beatsPerSecond).inBeats();
-
-    if (beatsSinceFirstBar < 0)
-        return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-                 BeatDuration::fromBeats (std::fmod (std::fmod (beatsSinceFirstBar, it.numerator) + it.numerator, it.numerator)),
-                 it.numerator };
-
-    return { it.barNumberOfFirstBar + (int) std::floor (beatsSinceFirstBar / it.numerator),
-             BeatDuration::fromBeats (std::fmod (beatsSinceFirstBar, it.numerator)),
-             it.numerator };
+    return details::toBarsAndBeats (sequence.sections[index], time);
 }
 
 inline double Sequence::Position::getTempo() const
@@ -810,21 +833,15 @@ inline void Sequence::Position::set (TimePosition t)
     const auto maxIndex = sequence.sections.size() - 1;
 
     if (index > maxIndex)
-    {
         index = maxIndex;
-        time = sequence.sections[index].startTime;
-    }
 
-    if (t >= time)
-    {
-        while (index < maxIndex && sequence.sections[index + 1].startTime <= t)
-            ++index;
-    }
-    else
-    {
-        while (index > 0 && sequence.sections[index].startTime > t)
-            --index;
-    }
+    // Walk both ways from the last section, as the Sequence may have been replaced since
+    // (e.g. the tempo has changed) so it might be before or after t whatever the last time was
+    while (index > 0 && sequence.sections[index].startTime > t)
+        --index;
+
+    while (index < maxIndex && sequence.sections[index + 1].startTime <= t)
+        ++index;
 
     time = t;
 }
@@ -843,18 +860,18 @@ inline TimePosition Sequence::Position::set (BarsAndBeats t)
 
 inline TimePosition Sequence::Position::addBars (int bars)
 {
-    if (bars > 0)
+    auto barsBeats = getBarsBeats();
+
+    // Rounding can leave a position that was set to a barline just before it
+    if (const auto nudged = details::toBarsAndBeats (sequence.sections, time + TimeDuration::fromSeconds (1.0e-7));
+        nudged.bars != barsBeats.bars)
     {
-        while (--bars >= 0)
-            add (BeatDuration::fromBeats (sequence.sections[index].numerator));
-    }
-    else
-    {
-        while (++bars <= 0)
-            add (BeatDuration::fromBeats (-sequence.sections[index].numerator));
+        barsBeats = { nudged.bars, {}, nudged.numerator };
     }
 
-    return time;
+    barsBeats.bars += bars;
+
+    return set (barsBeats);
 }
 
 inline bool Sequence::Position::next()
@@ -957,7 +974,7 @@ inline void Sequence::Position::setPPQTime (double ppq)
     }
 
     const auto& it = sequence.sections[index];
-    const auto beatsSinceStart = BeatPosition::fromBeats (((ppq - it.ppqAtStart) * it.denominator) / 4.0);
+    const auto beatsSinceStart = BeatPosition::fromBeats ((((ppq - it.ppqAtStart) * it.denominator) / 4.0) * it.beatsPerDivision);
     time = (beatsSinceStart * it.secondsPerBeat) + toDuration (it.startTime);
 }
 
@@ -966,7 +983,7 @@ inline double Sequence::Position::getPPQTime() const noexcept
     const auto& it = sequence.sections[index];
     const auto beatsSinceStart = (time - it.startTime) * it.beatsPerSecond;
 
-    return it.ppqAtStart + 4.0 * beatsSinceStart.inBeats() / it.denominator;
+    return it.ppqAtStart + details::toPPQ (it, beatsSinceStart.inBeats());
 }
 
 inline double Sequence::Position::getPPQTimeOfBarStart() const noexcept
@@ -978,9 +995,10 @@ inline double Sequence::Position::getPPQTimeOfBarStart() const noexcept
 
         if (beatsSinceFirstBar >= -it.beatsUntilFirstBar.inBeats() || i == 0)
         {
-            const double beatNumberOfLastBarSinceFirstBar = it.numerator * std::floor (beatsSinceFirstBar / it.numerator);
+            const auto beatsPerBar = details::getBeatsPerBar (it);
+            const double beatNumberOfLastBarSinceFirstBar = beatsPerBar * std::floor (beatsSinceFirstBar / beatsPerBar);
 
-            return it.ppqAtStart + 4.0 * (it.beatsUntilFirstBar.inBeats() + beatNumberOfLastBarSinceFirstBar) / it.denominator;
+            return it.ppqAtStart + details::toPPQ (it, it.beatsUntilFirstBar.inBeats() + beatNumberOfLastBarSinceFirstBar);
         }
     }
 
