@@ -16,7 +16,7 @@ namespace EditPlaybackContextInternal
 {
     inline int& getThreadPoolStrategyType()
     {
-        static int type = static_cast<int> (tracktion::graph::ThreadPoolStrategy::lightweightSemHybrid);
+        static int type = static_cast<int> (tracktion::graph::ThreadPoolStrategy::lightweightSemaphoreWakeQueued);
         return type;
     }
 

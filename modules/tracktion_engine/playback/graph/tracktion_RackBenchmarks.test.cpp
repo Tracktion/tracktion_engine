@@ -412,7 +412,7 @@ public:
     }
 
     /** The strategies whose results are tracked with the loaded Edits and at a
-        real-time cadence: the default and the candidates to replace it.
+        real-time cadence: the previous default and the current one.
     */
     static std::vector<ThreadPoolStrategy> getTrackedThreadPoolStrategies()
     {
