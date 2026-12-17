@@ -246,10 +246,7 @@ TEST_SUITE ("tracktion_engine")
         {
             juce::AudioBuffer<float> dest (2, numSamples);
             dest.clear();
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
-            CHECK (reader->readSamples (reinterpret_cast<int* const*> (dest.getArrayOfWritePointers()),
-                                        2, 0, start, numSamples));
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            CHECK (reader->read (dest.getArrayOfWritePointers(), 2, start, numSamples));
 
             std::vector<float> samples;
 
@@ -275,13 +272,227 @@ TEST_SUITE ("tracktion_engine")
         {
             std::vector<float> right (4, -1.0f);
             float* chans[] = { nullptr, right.data() };
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
-            CHECK (reader->readSamples (reinterpret_cast<int* const*> (chans), 2, 0, 98, 4));
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            CHECK (reader->read (chans, 2, 98, 4));
             CHECK (right == std::vector<float> { 1.0f, 1.0f, 0.0f, 0.0f });
         }
 
         afm.unregisterMemoryBuffer (key);
+    }
+
+    // Fills each channel with something different, so mixed up channels or sample types show up
+    static juce::AudioBuffer<float> createTestSignal (int numChannels, int numSamples)
+    {
+        juce::AudioBuffer<float> buffer (numChannels, numSamples);
+
+        for (int channel = 0; channel < numChannels; ++channel)
+            for (int i = 0; i < numSamples; ++i)
+                buffer.setSample (channel, i, (channel == 0 ? 0.5f : -0.25f) * std::sin (0.01f * (float) (channel + 1) * (float) i));
+
+        return buffer;
+    }
+
+    static float getMaxDifference (const juce::AudioBuffer<float>& expected, juce::int64 expectedStart,
+                                   const juce::AudioBuffer<float>& actual)
+    {
+        float maxDifference = 0.0f;
+
+        for (int channel = 0; channel < actual.getNumChannels(); ++channel)
+        {
+            for (int i = 0; i < actual.getNumSamples(); ++i)
+            {
+                const auto pos = expectedStart + i;
+                const auto e = pos < expected.getNumSamples() ? expected.getSample (channel, (int) pos) : 0.0f;
+                maxDifference = std::max (maxDifference, std::abs (e - actual.getSample (channel, i)));
+            }
+        }
+
+        return maxDifference;
+    }
+
+    TEST_CASE ("Audio files are read the same by every type of reader")
+    {
+        auto& engine = *Engine::getEngines().getFirst();
+        auto& formats = engine.getAudioFileFormatManager();
+        constexpr int numChannels = 2, numSamples = 70'000, blockSize = 1'000;
+        const auto signal = createTestSignal (numChannels, numSamples);
+
+        struct TestFormat { juce::AudioFormat* format; int bitDepth; float tolerance; };
+
+        for (auto [format, bitDepth, tolerance] : { TestFormat { formats.getWavFormat(),          16, 1.0e-4f },
+                                                    TestFormat { formats.getWavFormat(),          24, 1.0e-6f },
+                                                    TestFormat { formats.getWavFormat(),          32, 0.0f },
+                                                    TestFormat { formats.getAiffFormat(),         16, 1.0e-4f },
+                                                    TestFormat { formats.getAiffFormat(),         24, 1.0e-6f },
+                                                    TestFormat { formats.getFlacFormat(),         24, 1.0e-6f },
+                                                    TestFormat { formats.getOggFormat(),          16, 0.05f },
+                                                    TestFormat { formats.getFrozenFileFormat(),   32, 0.0f } })
+        {
+            CAPTURE (format->getFormatName().toStdString());
+            CAPTURE (bitDepth);
+
+            juce::TemporaryFile tempFile (format->getFileExtensions()[0]);
+            const AudioFile audioFile (engine, tempFile.getFile());
+
+            {
+                AudioFileWriter writer (audioFile, format, numChannels, 44100.0, bitDepth, {}, 0);
+                REQUIRE (writer.isOpen());
+                auto buffer = signal;
+                REQUIRE (writer.appendBuffer (buffer, numSamples));
+            }
+
+            auto createReader = [&] { return std::unique_ptr<juce::AudioFormatReader> (AudioFileUtils::createReaderFor (engine, audioFile.getFile())); };
+            REQUIRE (createReader());
+            CHECK_EQ (createReader()->lengthInSamples, numSamples);
+
+            // Within a block, across the block boundaries the buffering readers use, and across and after the end
+            const juce::int64 positions[] = { 0, 123, 32'768 - 500, 65'536 - 500, numSamples - 400, numSamples + 10 };
+
+            auto checkReader = [&] (juce::AudioFormatReader& reader)
+            {
+                for (auto position : positions)
+                {
+                    CAPTURE (position);
+
+                    juce::AudioBuffer<float> floats (numChannels, blockSize);
+                    CHECK (reader.read (&floats, 0, blockSize, position, true, true));
+                    CHECK_LE (getMaxDifference (signal, position, floats), tolerance);
+
+                    juce::AudioBuffer<double> doubles (numChannels, blockSize);
+                    CHECK (reader.read (&doubles, 0, blockSize, position, true, true));
+                    floats.makeCopyOf (doubles);
+                    CHECK_LE (getMaxDifference (signal, position, floats), tolerance);
+                }
+            };
+
+            juce::TimeSliceThread thread ("reader test");
+            thread.startThread();
+
+            SUBCASE ("Format's reader")
+            {
+                checkReader (*createReader());
+            }
+
+            SUBCASE ("MemoryMappedFileReader")
+            {
+                if (auto mapped = AudioFileUtils::createMappedFileAndReaderFor (engine, audioFile.getFile()))
+                {
+                    MemoryMappedFileReader reader (std::move (mapped));
+                    checkReader (reader);
+                }
+            }
+
+            SUBCASE ("BufferingAudioReaderWrapper")
+            {
+                BufferingAudioReaderWrapper reader (std::make_unique<juce::BufferingAudioReader> (createReader().release(), thread, 48'000));
+                reader.setReadTimeout (-1);
+                checkReader (reader);
+            }
+
+            SUBCASE ("BufferedFileReader")
+            {
+                BufferedFileReader reader (createReader().release(), thread, -1);
+                reader.setReadTimeout (-1);
+                checkReader (reader);
+            }
+
+            SUBCASE ("BufferedAudioReader")
+            {
+                auto source = std::make_shared<BufferedAudioReader> (createReader(), thread);
+                thread.addTimeSliceClient (source.get());
+
+                // Reads fail until that part of the file has been loaded
+                for (juce::AudioBuffer<float> lastSample (numChannels, 1); ! source->read (&lastSample, 0, 1, numSamples - 1, true, true);)
+                    juce::Thread::sleep (1);
+
+                checkReader (*source);
+
+                BufferedFileReaderWrapper wrapper (source);
+                checkReader (wrapper);
+            }
+
+            SUBCASE ("AudioFileCache")
+            {
+                auto reader = engine.getAudioFileManager().cache.createReader (audioFile);
+                REQUIRE (reader != nullptr);
+
+                const auto channels = ChannelConfiguration::stereo();
+
+                for (auto position : positions)
+                {
+                    CAPTURE (position);
+
+                    // Reading at an offset has to leave the samples before it alone
+                    constexpr int offset = 100;
+                    juce::AudioBuffer<float> dest (numChannels, offset + blockSize);
+
+                    for (int channel = 0; channel < numChannels; ++channel)
+                        juce::FloatVectorOperations::fill (dest.getWritePointer (channel), 2.0f, dest.getNumSamples());
+
+                    reader->setReadPosition (position);
+                    CHECK (reader->readSamples (blockSize, dest, channels, offset, channels, 5000));
+                    CHECK_EQ (dest.findMinMax (0, 0, offset), juce::Range<float> (2.0f, 2.0f));
+
+                    juce::AudioBuffer<float> block (dest.getArrayOfWritePointers(), numChannels, offset, blockSize);
+                    CHECK_LE (getMaxDifference (signal, position, block), tolerance);
+                }
+            }
+        }
+    }
+
+    TEST_CASE ("AudioFileWriter: native samples are written in the writer's sample type")
+    {
+        auto& engine = *Engine::getEngines().getFirst();
+        auto format = engine.getAudioFileFormatManager().getWavFormat();
+        constexpr int numSamples = 5'000;
+        auto signal = createTestSignal (2, numSamples);
+
+        for (int bitDepth : { 16, 24, 32 })
+        {
+            CAPTURE (bitDepth);
+
+            juce::TemporaryFile tempFile (".wav"), reversedFile (".wav");
+            const AudioFile audioFile (engine, tempFile.getFile());
+
+            {
+                // A third channel with no data, as the array is null-terminated
+                AudioFileWriter writer (audioFile, format, 3, 44100.0, bitDepth, {}, 0);
+                REQUIRE (writer.isOpen());
+
+                juce::AudioBuffer<float> nativeSamples (signal);
+
+                if (bitDepth < 32)
+                    for (int channel = 0; channel < 2; ++channel)
+                        for (int i = 0; i < numSamples; ++i)
+                            reinterpret_cast<int*> (nativeSamples.getWritePointer (channel))[i] = juce::roundToInt (signal.getSample (channel, i) * (double) 0x7fffffff);
+
+                const int* channels[] = { reinterpret_cast<const int*> (nativeSamples.getReadPointer (0)),
+                                          reinterpret_cast<const int*> (nativeSamples.getReadPointer (1)), nullptr };
+                CHECK (writer.appendBuffer (channels, numSamples));
+            }
+
+            auto expected = signal;
+            expected.setSize (3, numSamples, true, true);
+            const auto tolerance = bitDepth == 16 ? 1.0e-4f : 1.0e-6f;
+
+            auto checkFile = [&] (const juce::File& file)
+            {
+                std::unique_ptr<juce::AudioFormatReader> reader (AudioFileUtils::createReaderFor (engine, file));
+                REQUIRE (reader);
+                REQUIRE_EQ (reader->lengthInSamples, numSamples);
+
+                juce::AudioBuffer<float> dest (3, numSamples);
+                CHECK (reader->read (&dest, 0, numSamples, 0, true, true));
+                CHECK_LE (getMaxDifference (expected, 0, dest), tolerance);
+            };
+
+            checkFile (audioFile.getFile());
+
+            // This reads and writes native samples
+            std::atomic<float> progress { 0.0f };
+            CHECK (AudioFileUtils::reverse (engine, audioFile.getFile(), reversedFile.getFile(), progress, nullptr));
+            expected.reverse (0, numSamples);
+            checkFile (reversedFile.getFile());
+        }
     }
 }
 
