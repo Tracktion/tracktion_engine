@@ -5,6 +5,12 @@ on:
   push:
   workflow_dispatch:
 
+# A new push to a feature branch cancels that branch's older run. Runs on the long-lived
+# branches each get their own group, so they always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ contains(fromJSON('["refs/heads/develop", "refs/heads/master", "refs/heads/feature/v3.6"]'), github.ref) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -34,6 +40,14 @@ jobs:
             build_preset: "windows"
             cmake_host_system_name: "Windows"
           - publish_benchmark: true
+          # Hosted arm64 Macs are in short supply, so the jobs that don't need one use Intel.
+          # TestRunner, the sanitisers and the published Benchmarks stay on arm64
+          - name: macOS
+            target: DemoRunner
+            os: macos-15-intel
+          - name: macOS
+            target: EngineInPluginDemo_common
+            os: macos-15-intel
           # Extra tooled builds (outside of matrix)
           - name: macOS_asan
             target: TestRunner
@@ -67,14 +81,14 @@ jobs:
             tsan: true
           - name: macOS_analyse
             target: TestRunner
-            os: macos-latest
+            os: macos-15-intel
             build_config: "Release"
             config_preset: "xcode"
             cmake_host_system_name: "Darwin"
             analyse: true
           - name: macOS_analyse
             target: Benchmarks
-            os: macos-latest
+            os: macos-15-intel
             build_config: "Release"
             cmake_host_system_name: "Darwin"
             config_preset: "xcode"

@@ -196,7 +196,14 @@ void ClipOwner::initialiseClipOwner (Edit& edit, juce::ValueTree clipParentState
 
 const juce::Array<Clip*>& ClipOwner::getClips() const
 {
-    assert (clipList && "You must call initialiseClipOwner before any other methods");
+    // An owner whose constructor threw, e.g. when cancelling an Edit load, is
+    // destroyed before initialiseClipOwner is called, so it has no clips
+    if (clipList == nullptr)
+    {
+        static const juce::Array<Clip*> empty;
+        return empty;
+    }
+
     return clipList->objects;
 }
 

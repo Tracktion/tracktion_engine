@@ -132,29 +132,12 @@ public:
         loadedOk = decompress (rexData.getData(), rexData.getSize());
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
         CRASH_TRACER
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
-        if (numSamples > 0)
-        {
-            jassert (startOffsetInDestBuffer + numSamples <= buffer.getNumSamples());
-
-            for (int i = 0; i < numDestChannels; ++i)
-            {
-                if (float* dest = (float*) destSamples[i])
-                {
-                    dest += startOffsetInDestBuffer;
-
-                    if (i < buffer.getNumChannels())
-                        memcpy (dest, buffer.getReadPointer (i, (int) startSampleInFile),
-                                sizeof (float) * (size_t) numSamples);
-                }
-            }
-        }
+        const juce::ConstChannelsSlice samples (juce::Span<const float* const> (buffer.getArrayOfReadPointers(), (size_t) buffer.getNumChannels()),
+                                                buffer.getNumSamples());
+        destChannels.writeSamplesFrom (samples.advanced (startSampleInFile));
 
         return true;
     }

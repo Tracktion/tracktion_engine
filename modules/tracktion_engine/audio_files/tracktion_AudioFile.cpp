@@ -230,7 +230,25 @@ bool AudioFileWriter::appendBuffer (juce::AudioBuffer<float>& buffer, int num)
 bool AudioFileWriter::appendBuffer (const int** buffer, int num)
 {
     const juce::ScopedLock sl (writerLock);
-    return writer != nullptr && writer->write (buffer, num);
+
+    if (writer == nullptr)
+        return false;
+
+    // The array can end with a null if it has fewer channels than the writer
+    size_t numSourceChannels = 0;
+
+    while (numSourceChannels < static_cast<size_t> (writer->getNumChannels()) && buffer[numSourceChannels] != nullptr)
+        ++numSourceChannels;
+
+    // The samples are in the writer's native type, so they're only really ints if it's a fixed-point format
+    if (writer->isFloatingPoint())
+    {
+        juce::ConstChannelsSlice source (juce::Span<const float* const> (reinterpret_cast<const float* const*> (buffer), numSourceChannels), num);
+        return writer->writeSampleData (source);
+    }
+
+    juce::ConstChannelsSlice source (juce::Span<const int* const> (buffer, numSourceChannels), num);
+    return writer->writeSampleData (source);
 }
 
 bool AudioFileWriter::writeFromAudioReader (juce::AudioFormatReader& reader,
@@ -506,43 +524,15 @@ struct MemoryBufferReader  : public AudioFormatReaderWithTimeout
 
     void setReadTimeout (int) override {}
 
-    bool readSamples (int* const* destSamples, int numDestChannels,
-                      int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile,
-                      int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        using choc::buffer::FrameCount;
-        using choc::buffer::ChannelCount;
+        const auto numSamples = destChannels.getNumFramesRemaining();
+        jassert (startSampleInFile >= 0 && startSampleInFile + numSamples <= lengthInSamples);
 
-        // Frames before the start or after the end of the buffer are silent
-        const auto numSourceFrames = static_cast<juce::int64> (sourceBuffer.getNumFrames());
-        const auto srcStart = std::clamp (startSampleInFile, juce::int64 (0), numSourceFrames);
-        const auto srcEnd = std::clamp (startSampleInFile + numSamples, juce::int64 (0), numSourceFrames);
-        const auto numSourceChannels = static_cast<int> (sourceBuffer.getNumChannels());
-
-        // usesFloatingPointData = true, so int** is really float**
-        auto destChannels = reinterpret_cast<float* const*> (destSamples);
-
-        for (int chan = 0; chan < numDestChannels; ++chan)
-        {
-            // Callers such as AudioFormatReader::read pass null for channels they don't want
-            auto destChannel = destChannels[chan];
-
-            if (destChannel == nullptr)
-                continue;
-
-            auto dest = choc::buffer::createMonoView (destChannel + startOffsetInDestBuffer,
-                                                      static_cast<FrameCount> (numSamples));
-            dest.clear();
-
-            if (chan < numSourceChannels && srcEnd > srcStart)
-                choc::buffer::copy (dest.getFrameRange ({ static_cast<FrameCount> (srcStart - startSampleInFile),
-                                                          static_cast<FrameCount> (srcEnd - startSampleInFile) }),
-                                    sourceBuffer.getChannel (static_cast<ChannelCount> (chan))
-                                                .getFrameRange ({ static_cast<FrameCount> (srcStart),
-                                                                  static_cast<FrameCount> (srcEnd) }));
-        }
-
+        // The stride can be more than the number of channels if this is a view of some of a buffer's channels
+        const auto stride = static_cast<int> (sourceBuffer.data.stride);
+        destChannels.writeInterleavedSamplesFrom<juce::AudioData::Float32, juce::AudioData::NativeEndian> (sourceBuffer.data.data + startSampleInFile * stride,
+                                                                                                           stride, numSamples);
         return true;
     }
 

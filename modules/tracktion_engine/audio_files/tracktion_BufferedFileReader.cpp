@@ -67,20 +67,16 @@ bool BufferedFileReader::isFullyBuffered() const
         && numBlocksBuffered == numBlocksToBuffer;
 }
 
-bool BufferedFileReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                      juce::int64 startSampleInFile, int numSamples)
+bool BufferedFileReader::readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile)
 {
     // If a cached block can't be found, update the read position and possibly wait for it
     nextReadPosition = startSampleInFile;
 
     auto startTime = juce::Time::getMillisecondCounter();
-    clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                       startSampleInFile, numSamples, lengthInSamples);
-
     bool allSamplesRead = true;
     bool hasNotified = false;
 
-    while (numSamples > 0)
+    while (destChannels.getNumFramesRemaining() > 0)
     {
         {
             auto ssa = ScopedSlotAccess::fromPosition (*this, startSampleInFile);
@@ -92,25 +88,10 @@ bool BufferedFileReader::readSamples (int* const* destSamples, int numDestChanne
                 // This isn't exact but will be ok for finding the oldest block
                 block->lastUseTime = startTime;
 
-                auto offset = (int) (startSampleInFile - block->range.getStart());
-                auto numToDo = std::min (numSamples, (int) (block->range.getEnd() - startSampleInFile));
-
-                for (int j = 0; j < numDestChannels; ++j)
-                {
-                    if (auto dest = (float*) destSamples[j])
-                    {
-                        dest += startOffsetInDestBuffer;
-
-                        if (j < (int) numChannels)
-                            juce::FloatVectorOperations::copy (dest, block->buffer.getReadPointer (j, offset), numToDo);
-                        else
-                            juce::FloatVectorOperations::clear (dest, numToDo);
-                    }
-                }
-
-                startOffsetInDestBuffer += numToDo;
-                startSampleInFile += numToDo;
-                numSamples -= numToDo;
+                // This only copies as many samples as the destination has space for
+                const juce::ConstChannelsSlice blockSamples (juce::Span<const float* const> (block->buffer.getArrayOfReadPointers(), (size_t) numChannels),
+                                                             block->range.getLength());
+                startSampleInFile += destChannels.writeSamplesFrom (blockSamples.advanced (startSampleInFile - block->range.getStart()));
 
                 allSamplesRead = allSamplesRead && block->allSamplesRead;
 
@@ -125,10 +106,7 @@ bool BufferedFileReader::readSamples (int* const* destSamples, int numDestChanne
         // If the timeout has expired, clear the dest buffer and return
         if (timeoutMs >= 0 && juce::Time::getMillisecondCounter() >= startTime + (juce::uint32) timeoutMs)
         {
-            for (int j = 0; j < numDestChannels; ++j)
-                if (auto dest = (float*) destSamples[j])
-                    juce::FloatVectorOperations::clear (dest + startOffsetInDestBuffer, numSamples);
-
+            destChannels.writeSilence (destChannels.getNumFramesRemaining());
             allSamplesRead = false;
             break;
         }

@@ -5,6 +5,12 @@ on:
   push:
   workflow_dispatch:
 
+# A new push to a feature branch cancels that branch's older run. Runs on the long-lived
+# branches each get their own group, so they always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ contains(fromJSON('["refs/heads/develop", "refs/heads/master", "refs/heads/feature/v3.6"]'), github.ref) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 env:
   BUILD_CONFIG: Release
   BUILD_DIR: build
@@ -21,7 +27,8 @@ jobs:
             os: ubuntu-latest
             generator: "-G Ninja -DCMAKE_BUILD_TYPE=Release"
           - name: macOS
-            os: macos-latest
+            # Intel, as hosted arm64 Macs are in short supply
+            os: macos-15-intel
             generator: "-G Xcode"
           - name: windows
             os: windows-latest

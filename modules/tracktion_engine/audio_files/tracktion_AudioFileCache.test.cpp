@@ -87,11 +87,9 @@ public:
         source->setReadTimeout (timeoutMilliseconds);
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        return source->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                    startSampleInFile, numSamples);
+        return source->readSampleData (destChannels, startSampleInFile);
     }
 
 private:
@@ -119,11 +117,9 @@ public:
         source->setReadTimeout (timeoutMilliseconds);
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        return source->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                    startSampleInFile, numSamples);
+        return source->readSampleData (destChannels, startSampleInFile);
     }
 
     BufferedFileReader& get()

@@ -53,24 +53,17 @@ public:
         }
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
-
-        if (numSamples <= 0)
-            return true;
-
         input->setPosition (4 * startSampleInFile * numChannels + dataStartOffset);
         const int bytesPerFrame = 4 * (int) numChannels;
 
-        while (numSamples > 0)
+        while (destChannels.getNumFramesRemaining() > 0)
         {
             const int tempBufSize = 480 * 3 * 4; // (keep this a multiple of 3)
             char tempBuffer [tempBufSize];
 
-            const int numThisTime = std::min (tempBufSize / bytesPerFrame, numSamples);
+            const int numThisTime = (int) std::min ((juce::int64) (tempBufSize / bytesPerFrame), destChannels.getNumFramesRemaining());
             const int bytesRead = input->read (tempBuffer, numThisTime * bytesPerFrame);
 
             if (bytesRead < numThisTime * bytesPerFrame)
@@ -80,14 +73,9 @@ public:
             }
 
             if (bigEndian)
-                ReadHelper<juce::AudioData::Float32, juce::AudioData::Float32, juce::AudioData::BigEndian>
-                    ::read (destSamples, startOffsetInDestBuffer, numDestChannels, tempBuffer, (int) numChannels, numThisTime);
+                destChannels.writeInterleavedSamplesFrom<juce::AudioData::Float32, juce::AudioData::BigEndian> (tempBuffer, (int) numChannels, numThisTime);
             else
-                ReadHelper<juce::AudioData::Float32, juce::AudioData::Float32, juce::AudioData::LittleEndian>
-                    ::read (destSamples, startOffsetInDestBuffer, numDestChannels, tempBuffer, (int) numChannels, numThisTime);
-
-            startOffsetInDestBuffer += numThisTime;
-            numSamples -= numThisTime;
+                destChannels.writeInterleavedSamplesFrom<juce::AudioData::Float32, juce::AudioData::LittleEndian> (tempBuffer, (int) numChannels, numThisTime);
         }
 
         return true;
@@ -122,25 +110,25 @@ public:
     }
 
     //==============================================================================
-    bool write (const int** data, int numSamps) override
+    bool writeSampleData (juce::ConstChannelsSlice& source) override
     {
-        lengthInSamples += numSamps;
-
-        for (int j = 0; j < numSamps; ++j)
+        while (source.getNumFramesRemaining() > 0)
         {
-            for (unsigned int i = 0; i < numChannels; ++i)
+            float tempBuffer[480 * 3];
+
+            const auto numThisTime = std::min ((juce::int64) (std::size (tempBuffer) / numChannels), source.getNumFramesRemaining());
+            const auto numValues = (size_t) numThisTime * numChannels;
+            source.readInterleavedSamplesInto<juce::AudioData::Float32, juce::AudioData::LittleEndian> (tempBuffer, (int) numChannels, numThisTime);
+
+            for (size_t i = 0; i < numValues; ++i)
             {
-                if (const float* chan = (float*) (data[i]))
-                {
-                    float val = chan[j];
-                    JUCE_UNDENORMALISE (val);
-                    output->writeFloat (val);
-                }
-                else
-                {
-                    break;
-                }
+                JUCE_UNDENORMALISE (tempBuffer[i]);
             }
+
+            if (! output->write (tempBuffer, numValues * sizeof (float)))
+                return false;
+
+            lengthInSamples += numThisTime;
         }
 
         return true;
@@ -189,11 +177,9 @@ public:
     {
     }
 
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                           startSampleInFile, numSamples, lengthInSamples);
+        const auto numSamples = destChannels.getNumFramesRemaining();
 
         if (map == nullptr || ! mappedSection.contains ({ startSampleInFile, startSampleInFile + numSamples }))
         {
@@ -202,11 +188,9 @@ public:
         }
 
         if (bigEndian)
-            ReadHelper<juce::AudioData::Float32, juce::AudioData::Float32, juce::AudioData::BigEndian>
-                ::read (destSamples, startOffsetInDestBuffer, numDestChannels, sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
+            destChannels.writeInterleavedSamplesFrom<juce::AudioData::Float32, juce::AudioData::BigEndian> (sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
         else
-            ReadHelper<juce::AudioData::Float32, juce::AudioData::Float32, juce::AudioData::LittleEndian>
-                ::read (destSamples, startOffsetInDestBuffer, numDestChannels, sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
+            destChannels.writeInterleavedSamplesFrom<juce::AudioData::Float32, juce::AudioData::LittleEndian> (sampleToPointer (startSampleInFile), (int) numChannels, numSamples);
 
         return true;
     }
