@@ -257,6 +257,39 @@ TEST_SUITE ("tracktion_graph")
             CHECK (! playHead.isLooping());
         }
     }
+
+    TEST_CASE ("PlayHead: Setting the position while the loop is turned off")
+    {
+        // The position's clipped to the loop, so turning the loop off from another
+        // thread mustn't clip it to the empty range that leaves behind
+        PlayHead playHead;
+        playHead.play ({ 0, 10'000 }, false);
+        playHead.setReferenceSampleRange ({ 1'500, 2'000 });
+
+        std::atomic<bool> finished { false };
+        int64_t numWrongPositions = 0;
+
+        std::thread positionSetter ([&]
+        {
+            while (! finished.load (std::memory_order_acquire))
+            {
+                playHead.overridePosition (1'500);
+
+                if (playHead.getPlayoutSyncPosition() != 1'500)
+                    ++numWrongPositions;
+            }
+        });
+
+        for (int i = 0; i < 500'000; ++i)
+        {
+            playHead.setLoopRange (true, { 1'000, 2'000 }, false);
+            playHead.setLoopRange (false, {}, false);
+        }
+
+        finished.store (true, std::memory_order_release);
+        positionSetter.join();
+        CHECK_EQ (numWrongPositions, (int64_t) 0);
+    }
 }
 
 } // namespace tracktion::inline graph
