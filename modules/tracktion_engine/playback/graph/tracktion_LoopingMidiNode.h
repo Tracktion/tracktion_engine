@@ -13,6 +13,7 @@
 namespace tracktion::inline engine {
 
 class GeneratorAndNoteList;
+namespace looping_midi_node { struct PlaybackState; }
 
 //==============================================================================
 //==============================================================================
@@ -70,6 +71,8 @@ public:
 
 private:
     //==============================================================================
+    friend struct LoopingMidiNodeTestAccess;
+
     std::unique_ptr<GeneratorAndNoteList> generatorAndNoteList;
     juce::Range<int> channelNumbers;
     bool useMPEChannelMode;
@@ -77,7 +80,7 @@ private:
     LiveClipLevel clipLevel;
     EditItemID editItemID;
     std::function<bool()> shouldBeMutedDelegate = nullptr;
-    std::shared_ptr<BeatDuration> dynamicOffsetBeats = std::make_shared<BeatDuration>();
+    std::shared_ptr<looping_midi_node::PlaybackState> playbackState;
 
     MPESourceID midiSourceID = createUniqueMPESourceID();
     bool wasMute = false;
