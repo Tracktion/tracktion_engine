@@ -10,7 +10,7 @@ var searchData=
   ['handlemessagefromphysicaldevice_7',['handleMessageFromPhysicalDevice',['../classengine_1_1VirtualMidiInputDevice.html#a340c2542b65598635d973e7dddf7aef8',1,'engine::VirtualMidiInputDevice']]],
   ['handlenoteoff_8',['handleNoteOff',['../classengine_1_1MidiInputDevice.html#afee9d91384b4e9da9bd4836027f5a2d1',1,'engine::MidiInputDevice']]],
   ['handlenoteon_9',['handleNoteOn',['../classengine_1_1MidiInputDevice.html#a4a30acfdfee2c028f90981bc4c4fd48e',1,'engine::MidiInputDevice']]],
-  ['handlescanmessage_10',['handleScanMessage',['../structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess.html#af1afc46821c1a6c8217459e71169c564',1,'engine::PluginScanHelpers::PluginScanChildProcess']]],
+  ['handlescanmessage_10',['handleScanMessage',['../structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess.html#a8e54ea8b83370dc706930c25821c8c4c',1,'engine::PluginScanHelpers::PluginScanChildProcess']]],
   ['handleupdatenowifneeded_11',['handleUpdateNowIfNeeded',['../structengine_1_1AsyncFunctionCaller.html#a17f315e9f1a21f139d9bec004d5ff03d',1,'engine::AsyncFunctionCaller']]],
   ['hasactivemodifierassignments_12',['hasActiveModifierAssignments',['../classengine_1_1AutomatableParameter.html#a9bdba8380525d894e3a5d584f41e85f4',1,'engine::AutomatableParameter']]],
   ['hasanautomatableparameter_13',['hasAnAutomatableParameter',['../classengine_1_1AutomationDragDropTarget.html#ad6fbb472ea87a6c3a31a140f9113037b',1,'engine::AutomationDragDropTarget']]],

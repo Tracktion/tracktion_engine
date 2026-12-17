@@ -40,6 +40,20 @@
     <filename>tracktion__RexFileFormat_8h.html</filename>
   </compound>
   <compound kind="file">
+    <name>tracktion_engine/audio_files/tracktion_AudioFifo.h</name>
+    <path>build/tracktion_engine/audio_files/</path>
+    <filename>tracktion__engine_2audio__files_2tracktion__AudioFifo_8h.html</filename>
+    <class kind="class">engine::AudioFifo</class>
+    <namespace>engine</namespace>
+  </compound>
+  <compound kind="file">
+    <name>tracktion_graph/utilities/tracktion_AudioFifo.h</name>
+    <path>build/tracktion_graph/utilities/</path>
+    <filename>tracktion__graph_2utilities_2tracktion__AudioFifo_8h.html</filename>
+    <class kind="class">graph::AudioFifo</class>
+    <namespace>graph</namespace>
+  </compound>
+  <compound kind="file">
     <name>tracktion_AudioFile.h</name>
     <path>build/tracktion_engine/audio_files/</path>
     <filename>tracktion__AudioFile_8h.html</filename>
@@ -1384,6 +1398,20 @@
     <namespace>engine</namespace>
   </compound>
   <compound kind="file">
+    <name>tracktion_engine/playback/graph/tracktion_MultiThreadedNodePlayer.h</name>
+    <path>build/tracktion_engine/playback/graph/</path>
+    <filename>tracktion__engine_2playback_2graph_2tracktion__MultiThreadedNodePlayer_8h.html</filename>
+    <class kind="class">engine::MultiThreadedNodePlayer</class>
+    <namespace>engine</namespace>
+  </compound>
+  <compound kind="file">
+    <name>tracktion_graph/tracktion_graph/tracktion_MultiThreadedNodePlayer.h</name>
+    <path>build/tracktion_graph/tracktion_graph/</path>
+    <filename>tracktion__graph_2tracktion__graph_2tracktion__MultiThreadedNodePlayer_8h.html</filename>
+    <class kind="class">graph::MultiThreadedNodePlayer</class>
+    <namespace>graph</namespace>
+  </compound>
+  <compound kind="file">
     <name>tracktion_NodeRenderContext.h</name>
     <path>build/tracktion_engine/playback/graph/</path>
     <filename>tracktion__NodeRenderContext_8h.html</filename>
@@ -2078,6 +2106,7 @@
     <class kind="struct">engine::PluginScanHelpers</class>
     <class kind="struct">engine::PluginScanHelpers::PluginScanMasterProcess</class>
     <class kind="struct">engine::PluginScanHelpers::PluginScanChildProcess</class>
+    <class kind="struct">engine::PluginScanHelpers::PluginScanChildProcess::Watchdog</class>
     <class kind="struct">engine::PluginScanHelpers::CustomScanner</class>
     <namespace>engine</namespace>
   </compound>
@@ -2734,6 +2763,37 @@
     <namespace>engine</namespace>
   </compound>
   <compound kind="file">
+    <name>tracktion_engine/utilities/tracktion_TestUtilities.h</name>
+    <path>build/tracktion_engine/utilities/</path>
+    <filename>tracktion__engine_2utilities_2tracktion__TestUtilities_8h.html</filename>
+    <namespace>engine</namespace>
+  </compound>
+  <compound kind="file">
+    <name>tracktion_graph/tracktion_graph/tracktion_TestUtilities.h</name>
+    <path>build/tracktion_graph/tracktion_graph/</path>
+    <filename>tracktion__graph_2tracktion__graph_2tracktion__TestUtilities_8h.html</filename>
+    <includes id="tracktion__FloatAudioFileFormat_8h" name="tracktion_FloatAudioFileFormat.h" local="yes" import="no" module="no" objc="no">../../tracktion_engine/audio_files/formats/tracktion_FloatAudioFileFormat.h</includes>
+    <class kind="struct">graph::test_utilities::SineOscillator</class>
+    <class kind="struct">graph::test_utilities::TestSetup</class>
+    <class kind="struct">graph::test_utilities::TestContext</class>
+    <class kind="struct">graph::test_utilities::TestProcess</class>
+    <namespace>graph</namespace>
+    <namespace>graph::test_utilities</namespace>
+  </compound>
+  <compound kind="file">
+    <name>tracktion_engine/utilities/tracktion_Threads.h</name>
+    <path>build/tracktion_engine/utilities/</path>
+    <filename>tracktion__engine_2utilities_2tracktion__Threads_8h.html</filename>
+    <class kind="struct">engine::ScopedThreadExitStatusEnabler</class>
+    <namespace>engine</namespace>
+  </compound>
+  <compound kind="file">
+    <name>tracktion_graph/utilities/tracktion_Threads.h</name>
+    <path>build/tracktion_graph/utilities/</path>
+    <filename>tracktion__graph_2utilities_2tracktion__Threads_8h.html</filename>
+    <namespace>graph</namespace>
+  </compound>
+  <compound kind="file">
     <name>tracktion_Types.h</name>
     <path>build/tracktion_engine/utilities/</path>
     <filename>tracktion__Types_8h.html</filename>
@@ -2811,20 +2871,6 @@
     <namespace>graph</namespace>
   </compound>
   <compound kind="file">
-    <name>tracktion_engine/playback/graph/tracktion_MultiThreadedNodePlayer.h</name>
-    <path>build/tracktion_engine/playback/graph/</path>
-    <filename>tracktion__engine_2playback_2graph_2tracktion__MultiThreadedNodePlayer_8h.html</filename>
-    <class kind="class">engine::MultiThreadedNodePlayer</class>
-    <namespace>engine</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_graph/tracktion_graph/tracktion_MultiThreadedNodePlayer.h</name>
-    <path>build/tracktion_graph/tracktion_graph/</path>
-    <filename>tracktion__graph_2tracktion__graph_2tracktion__MultiThreadedNodePlayer_8h.html</filename>
-    <class kind="class">graph::MultiThreadedNodePlayer</class>
-    <namespace>graph</namespace>
-  </compound>
-  <compound kind="file">
     <name>tracktion_Node.h</name>
     <path>build/tracktion_graph/tracktion_graph/</path>
     <filename>tracktion__Node_8h.html</filename>
@@ -2889,24 +2935,6 @@
     <namespace>graph</namespace>
   </compound>
   <compound kind="file">
-    <name>tracktion_engine/utilities/tracktion_TestUtilities.h</name>
-    <path>build/tracktion_engine/utilities/</path>
-    <filename>tracktion__engine_2utilities_2tracktion__TestUtilities_8h.html</filename>
-    <namespace>engine</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_graph/tracktion_graph/tracktion_TestUtilities.h</name>
-    <path>build/tracktion_graph/tracktion_graph/</path>
-    <filename>tracktion__graph_2tracktion__graph_2tracktion__TestUtilities_8h.html</filename>
-    <includes id="tracktion__FloatAudioFileFormat_8h" name="tracktion_FloatAudioFileFormat.h" local="yes" import="no" module="no" objc="no">../../tracktion_engine/audio_files/formats/tracktion_FloatAudioFileFormat.h</includes>
-    <class kind="struct">graph::test_utilities::SineOscillator</class>
-    <class kind="struct">graph::test_utilities::TestSetup</class>
-    <class kind="struct">graph::test_utilities::TestContext</class>
-    <class kind="struct">graph::test_utilities::TestProcess</class>
-    <namespace>graph</namespace>
-    <namespace>graph::test_utilities</namespace>
-  </compound>
-  <compound kind="file">
     <name>tracktion_Utility.h</name>
     <path>build/tracktion_graph/tracktion_graph/</path>
     <filename>tracktion__Utility_8h.html</filename>
@@ -2938,20 +2966,6 @@
     <path>build/tracktion_graph/utilities/</path>
     <filename>tracktion__AudioBufferStack_8h.html</filename>
     <class kind="class">graph::AudioBufferStack</class>
-    <namespace>graph</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_engine/audio_files/tracktion_AudioFifo.h</name>
-    <path>build/tracktion_engine/audio_files/</path>
-    <filename>tracktion__engine_2audio__files_2tracktion__AudioFifo_8h.html</filename>
-    <class kind="class">engine::AudioFifo</class>
-    <namespace>engine</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_graph/utilities/tracktion_AudioFifo.h</name>
-    <path>build/tracktion_graph/utilities/</path>
-    <filename>tracktion__graph_2utilities_2tracktion__AudioFifo_8h.html</filename>
-    <class kind="class">graph::AudioFifo</class>
     <namespace>graph</namespace>
   </compound>
   <compound kind="file">
@@ -3014,19 +3028,6 @@
     <class kind="class">graph::LightweightSemaphore</class>
     <namespace>moodycamel</namespace>
     <namespace>moodycamel::details</namespace>
-    <namespace>graph</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_engine/utilities/tracktion_Threads.h</name>
-    <path>build/tracktion_engine/utilities/</path>
-    <filename>tracktion__engine_2utilities_2tracktion__Threads_8h.html</filename>
-    <class kind="struct">engine::ScopedThreadExitStatusEnabler</class>
-    <namespace>engine</namespace>
-  </compound>
-  <compound kind="file">
-    <name>tracktion_graph/utilities/tracktion_Threads.h</name>
-    <path>build/tracktion_graph/utilities/</path>
-    <filename>tracktion__graph_2utilities_2tracktion__Threads_8h.html</filename>
     <namespace>graph</namespace>
   </compound>
   <compound kind="file">
@@ -31119,6 +31120,13 @@
       <arglist>()</arglist>
     </member>
     <member kind="function" virtualness="virtual">
+      <type>virtual std::optional&lt; std::chrono::milliseconds &gt;</type>
+      <name>getPluginScanTimeout</name>
+      <anchorfile>classengine_1_1EngineBehaviour.html</anchorfile>
+      <anchor>a3e7c0985f753657e0a66d023265368b9</anchor>
+      <arglist>()</arglist>
+    </member>
+    <member kind="function" virtualness="virtual">
       <type>virtual bool</type>
       <name>autoInitialiseDeviceManager</name>
       <anchorfile>classengine_1_1EngineBehaviour.html</anchorfile>
@@ -57790,6 +57798,7 @@
   <compound kind="struct">
     <name>engine::PluginScanHelpers::PluginScanChildProcess</name>
     <filename>structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess.html</filename>
+    <class kind="struct">engine::PluginScanHelpers::PluginScanChildProcess::Watchdog</class>
     <member kind="function">
       <type></type>
       <name>PluginScanChildProcess</name>
@@ -57815,8 +57824,8 @@
       <type>void</type>
       <name>handleScanMessage</name>
       <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess.html</anchorfile>
-      <anchor>af1afc46821c1a6c8217459e71169c564</anchor>
-      <arglist>(int requestID, const juce::String &amp;formatName, const juce::String &amp;fileOrIdentifier)</arglist>
+      <anchor>a8e54ea8b83370dc706930c25821c8c4c</anchor>
+      <arglist>(int requestID, const juce::String &amp;formatName, const juce::String &amp;fileOrIdentifier, std::optional&lt; std::chrono::milliseconds &gt; timeout={})</arglist>
     </member>
     <member kind="function">
       <type>void</type>
@@ -57904,6 +57913,20 @@
       <name>crashed</name>
       <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanMasterProcess.html</anchorfile>
       <anchor>a6cd4f53502a93d90080726600a8f07bd</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>volatile bool</type>
+      <name>timedOut</name>
+      <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanMasterProcess.html</anchorfile>
+      <anchor>aeda991609e0439de30caf65f6857fa99</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>std::optional&lt; std::chrono::milliseconds &gt;</type>
+      <name>timeout</name>
+      <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanMasterProcess.html</anchorfile>
+      <anchor>a164d5cc76ea9788cd9a4bab8be0316f4</anchor>
       <arglist></arglist>
     </member>
   </compound>
@@ -80090,6 +80113,24 @@
       <arglist>(InputDevice *, Track *)=0</arglist>
     </member>
   </compound>
+  <compound kind="struct">
+    <name>engine::PluginScanHelpers::PluginScanChildProcess::Watchdog</name>
+    <filename>structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html</filename>
+    <member kind="function">
+      <type></type>
+      <name>Watchdog</name>
+      <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html</anchorfile>
+      <anchor>aff2ea3a10bc4a529f06654bb82ad8485</anchor>
+      <arglist>(std::chrono::milliseconds timeoutToUse, std::function&lt; void()&gt; onTimeoutToUse)</arglist>
+    </member>
+    <member kind="function">
+      <type></type>
+      <name>~Watchdog</name>
+      <anchorfile>structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html</anchorfile>
+      <anchor>a4e6080cb31cc71d1cdeb83ce6a5e657d</anchor>
+      <arglist>() override</arglist>
+    </member>
+  </compound>
   <compound kind="class">
     <name>engine::WaveAudioClip</name>
     <filename>classengine_1_1WaveAudioClip.html</filename>
@@ -83198,6 +83239,13 @@
       <anchorfile>namespaceengine.html</anchorfile>
       <anchor>af86bc48fc039cc202eb79a3d7f0bab99</anchor>
       <arglist>(Engine &amp;, const juce::ValueTree &amp;, Edit::EditRole role=Edit::EditRole::forEditing, Edit::LoadContext *=nullptr)</arglist>
+    </member>
+    <member kind="function">
+      <type>std::unique_ptr&lt; Edit &gt;</type>
+      <name>loadEditFromState</name>
+      <anchorfile>namespaceengine.html</anchorfile>
+      <anchor>a7f4657400c2b11987f3578b37f83258f</anchor>
+      <arglist>(Engine &amp;, const juce::ValueTree &amp;, const juce::File &amp;editFile, Edit::EditRole role=Edit::EditRole::forEditing, Edit::LoadContext *=nullptr)</arglist>
     </member>
     <member kind="function">
       <type>std::unique_ptr&lt; Edit &gt;</type>
@@ -87761,6 +87809,7 @@
     <class kind="struct">engine::PluginScanHelpers</class>
     <class kind="struct">engine::PluginScanHelpers::PluginScanMasterProcess</class>
     <class kind="struct">engine::PluginScanHelpers::PluginScanChildProcess</class>
+    <class kind="struct">engine::PluginScanHelpers::PluginScanChildProcess::Watchdog</class>
     <class kind="struct">engine::PluginScanHelpers::CustomScanner</class>
     <class kind="struct">engine::PluginWindowState</class>
     <member kind="define">
@@ -87898,18 +87947,18 @@
     <name>tracktion_engine</name>
     <title>tracktion_engine</title>
     <filename>group__tracktion__engine.html</filename>
-    <subgroup>tracktion_engine-utilities</subgroup>
-    <subgroup>tracktion_engine-plugins</subgroup>
-    <subgroup>tracktion_engine-3rd_party</subgroup>
     <subgroup>tracktion_engine-playback</subgroup>
     <subgroup>tracktion_engine-model</subgroup>
-    <subgroup>tracktion_engine-control_surfaces</subgroup>
-    <subgroup>tracktion_engine-project</subgroup>
-    <subgroup>tracktion_engine-selection</subgroup>
+    <subgroup>tracktion_engine-plugins</subgroup>
     <subgroup>tracktion_engine-audio_files</subgroup>
+    <subgroup>tracktion_engine-utilities</subgroup>
     <subgroup>tracktion_engine-timestretch</subgroup>
     <subgroup>tracktion_engine-midi</subgroup>
+    <subgroup>tracktion_engine-3rd_party</subgroup>
+    <subgroup>tracktion_engine-control_surfaces</subgroup>
+    <subgroup>tracktion_engine-project</subgroup>
     <subgroup>tracktion_engine-testing</subgroup>
+    <subgroup>tracktion_engine-selection</subgroup>
   </compound>
   <compound kind="group">
     <name>tracktion_graph</name>
@@ -87917,8 +87966,8 @@
     <filename>group__tracktion__graph.html</filename>
     <subgroup>tracktion_graph-utilities</subgroup>
     <subgroup>tracktion_graph-3rd_party</subgroup>
-    <subgroup>tracktion_graph-tracktion_graph</subgroup>
     <subgroup>tracktion_graph-docs</subgroup>
+    <subgroup>tracktion_graph-tracktion_graph</subgroup>
   </compound>
   <compound kind="group">
     <name>tracktion_graph-tracktion_graph</name>

@@ -119,6 +119,8 @@ Public Member Functions</h2></td></tr>
 <tr class="memdesc:adfae76480144f130c887d31ceb9cce24"><td class="mdescLeft">&#160;</td><td class="mdescRight">Gives plugins an opportunity to save custom data when the plugin state gets flushed.  <br /></td></tr>
 <tr class="memitem:aa6de20f6d4b5b418177439de7b8813b0" id="r_aa6de20f6d4b5b418177439de7b8813b0"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aa6de20f6d4b5b418177439de7b8813b0">canScanPluginsOutOfProcess</a> ()</td></tr>
 <tr class="memdesc:aa6de20f6d4b5b418177439de7b8813b0"><td class="mdescLeft">&#160;</td><td class="mdescRight">Return true if your application supports scanning plugins out of process.  <br /></td></tr>
+<tr class="memitem:a3e7c0985f753657e0a66d023265368b9" id="r_a3e7c0985f753657e0a66d023265368b9"><td class="memItemLeft" align="right" valign="top">virtual std::optional&lt; std::chrono::milliseconds &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a3e7c0985f753657e0a66d023265368b9">getPluginScanTimeout</a> ()</td></tr>
+<tr class="memdesc:a3e7c0985f753657e0a66d023265368b9"><td class="mdescLeft">&#160;</td><td class="mdescRight">The longest time in milliseconds that scanning a single plugin out of process can take.  <br /></td></tr>
 <tr class="memitem:ac99e92bcf8ec73369f1d88889c0fae53" id="r_ac99e92bcf8ec73369f1d88889c0fae53"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ac99e92bcf8ec73369f1d88889c0fae53">autoInitialiseDeviceManager</a> ()</td></tr>
 <tr class="memdesc:ac99e92bcf8ec73369f1d88889c0fae53"><td class="mdescLeft">&#160;</td><td class="mdescRight">You may want to disable auto initialisation of the device manager if you are using the engine in a plugin.  <br /></td></tr>
 <tr class="memitem:a0026c80d0785a8d8f70eaed02cf047fc" id="r_a0026c80d0785a8d8f70eaed02cf047fc"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a0026c80d0785a8d8f70eaed02cf047fc">addSystemAudioIODeviceTypes</a> ()</td></tr>
@@ -528,6 +530,35 @@ Public Member Functions</h2></td></tr>
 <p>If you want to support scanning out of process, the allowing should be added to your JUCEApplication::initialise() function:</p>
 <p>void initialise (const juce::String&amp; commandLine) override { if (<a class="el" href="classengine_1_1PluginManager.html#ace853ff12982119341ac3f2849dc46c5" title="This is called by a child process in the app&#39;s start-up code, to invoke the actual scan.">PluginManager::startChildProcessPluginScan</a> (commandLine)) return;</p>
 <p>...continue as normal </p>
+
+</div>
+</div>
+<a id="a3e7c0985f753657e0a66d023265368b9" name="a3e7c0985f753657e0a66d023265368b9"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3e7c0985f753657e0a66d023265368b9">&#9670;&#160;</a></span>getPluginScanTimeout()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual std::optional&lt; std::chrono::milliseconds &gt; engine::EngineBehaviour::getPluginScanTimeout </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel virtual">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>The longest time in milliseconds that scanning a single plugin out of process can take. </p>
+<p>Some plugins open a window while they're being created (e.g. a licence or sign-in dialog) and never return until it's dismissed, so a scan stops at that plugin. If this returns a time, a plugin taking longer than this is logged as having failed and added to the KnownPluginList's blacklist, just like one that crashed, the scanning process is killed and the scan moves on to the next plugin in a new process. Unlike a crash, a plugin that times out isn't retried.</p>
+<p>The default of nullopt means there is no limit. Only used if <a class="el" href="#aa6de20f6d4b5b418177439de7b8813b0" title="Return true if your application supports scanning plugins out of process.">canScanPluginsOutOfProcess()</a> returns true. </p>
 
 </div>
 </div>

@@ -76,6 +76,7 @@ $(function() {
 <div id="doc-content">
 <div class="header">
   <div class="summary">
+<a href="#nested-classes">Classes</a> &#124;
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">engine::PluginScanHelpers::PluginScanChildProcess Struct Reference<div class="ingroups"><a class="el" href="group__tracktion__engine.html">tracktion_engine</a> &raquo; <a class="el" href="group__tracktion__engine-plugins.html">plugins</a></div></div></div>
@@ -86,12 +87,17 @@ $(function() {
 
 <p>Inherits juce::ChildProcessWorker, and juce::AsyncUpdater.</p>
 <table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-nested-classes" class="groupheader"><a id="nested-classes" name="nested-classes"></a>
+Classes</h2></td></tr>
+<tr class="memitem:Watchdog" id="r_Watchdog"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html">Watchdog</a></td></tr>
+<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">Calls a function if it isn't destroyed within a time limit.  <a href="structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html#details">More...</a><br /></td></tr>
+</table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-pub-methods" class="groupheader"><a id="pub-methods" name="pub-methods"></a>
 Public Member Functions</h2></td></tr>
 <tr class="memitem:a7211f1601837f4d91c114e2e7b5cb78a" id="r_a7211f1601837f4d91c114e2e7b5cb78a"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a7211f1601837f4d91c114e2e7b5cb78a">PluginScanChildProcess</a> ()</td></tr>
 <tr class="memitem:a7389b96755a401901c8009056050d456" id="r_a7389b96755a401901c8009056050d456"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a7389b96755a401901c8009056050d456">handleConnectionMade</a> () override</td></tr>
 <tr class="memitem:a20ec915467a209ba899315ff9f0f4147" id="r_a20ec915467a209ba899315ff9f0f4147"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a20ec915467a209ba899315ff9f0f4147">handleConnectionLost</a> () override</td></tr>
-<tr class="memitem:af1afc46821c1a6c8217459e71169c564" id="r_af1afc46821c1a6c8217459e71169c564"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#af1afc46821c1a6c8217459e71169c564">handleScanMessage</a> (int requestID, const juce::String &amp;formatName, const juce::String &amp;fileOrIdentifier)</td></tr>
+<tr class="memitem:a8e54ea8b83370dc706930c25821c8c4c" id="r_a8e54ea8b83370dc706930c25821c8c4c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a8e54ea8b83370dc706930c25821c8c4c">handleScanMessage</a> (int requestID, const juce::String &amp;formatName, const juce::String &amp;fileOrIdentifier, std::optional&lt; std::chrono::milliseconds &gt; timeout={})</td></tr>
 <tr class="memitem:a546b50d125fa95f1621790464ed5d06f" id="r_a546b50d125fa95f1621790464ed5d06f"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a546b50d125fa95f1621790464ed5d06f">handleMessage</a> (const juce::XmlElement &amp;xml)</td></tr>
 </table>
 <a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
@@ -163,8 +169,8 @@ Public Member Functions</h2></td></tr>
 
 </div>
 </div>
-<a id="af1afc46821c1a6c8217459e71169c564" name="af1afc46821c1a6c8217459e71169c564"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#af1afc46821c1a6c8217459e71169c564">&#9670;&#160;</a></span>handleScanMessage()</h2>
+<a id="a8e54ea8b83370dc706930c25821c8c4c" name="a8e54ea8b83370dc706930c25821c8c4c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8e54ea8b83370dc706930c25821c8c4c">&#9670;&#160;</a></span>handleScanMessage()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -182,12 +188,15 @@ Public Member Functions</h2></td></tr>
         <tr>
           <td class="paramkey"></td>
           <td></td>
-          <td class="paramtype">const juce::String &amp;</td>          <td class="paramname"><span class="paramname"><em>fileOrIdentifier</em></span>&#160;)</td>
+          <td class="paramtype">const juce::String &amp;</td>          <td class="paramname"><span class="paramname"><em>fileOrIdentifier</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::optional&lt; std::chrono::milliseconds &gt;</td>          <td class="paramname"><span class="paramname"><em>timeout</em></span><span class="paramdefsep"> = </span><span class="paramdefval">{}</span>&#160;)</td>
         </tr>
       </table>
 </div><div class="memdoc">
-
-<p class="reference">References <a class="el" href="structengine_1_1PluginScanHelpers.html#abf71d42537ebe6f0e63b441d59fc5bdd">engine::PluginScanHelpers::createScanMessage()</a>.</p>
 
 <p class="reference">Referenced by <a class="el" href="#a546b50d125fa95f1621790464ed5d06f">handleMessage()</a>.</p>
 
@@ -208,7 +217,7 @@ Public Member Functions</h2></td></tr>
       </table>
 </div><div class="memdoc">
 
-<p class="reference">References <a class="el" href="#af1afc46821c1a6c8217459e71169c564">handleScanMessage()</a>.</p>
+<p class="reference">References <a class="el" href="#a8e54ea8b83370dc706930c25821c8c4c">handleScanMessage()</a>.</p>
 
 </div>
 </div>

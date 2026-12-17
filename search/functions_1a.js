@@ -321,11 +321,12 @@ var searchData=
   ['_7ewarptimefactory_318',['~WarpTimeFactory',['../classengine_1_1WarpTimeFactory.html#ad000818b651d4e877248c01bd679fb09',1,'engine::WarpTimeFactory']]],
   ['_7ewarptimemanager_319',['~WarpTimeManager',['../classengine_1_1WarpTimeManager.html#a54ea97e86e16631a6b0bf82699f22d58',1,'engine::WarpTimeManager']]],
   ['_7ewastedmidimessageslistener_320',['~WastedMidiMessagesListener',['../structengine_1_1Edit_1_1WastedMidiMessagesListener.html#a76a8a9ef9782984ad4f7d2c1b029a160',1,'engine::Edit::WastedMidiMessagesListener']]],
-  ['_7ewaveaudioclip_321',['~WaveAudioClip',['../classengine_1_1WaveAudioClip.html#a4367fc077cb4b221bceb56fe43cf3d99',1,'engine::WaveAudioClip']]],
-  ['_7ewavecompmanager_322',['~WaveCompManager',['../classengine_1_1WaveCompManager.html#acc816ecf2638d7002341c3588cd78a66',1,'engine::WaveCompManager']]],
-  ['_7ewaveinputdestination_323',['~WaveInputDestination',['../structengine_1_1InputDeviceInstance_1_1WaveInputDestination.html#ae5db772bf245daf50e009e5d07846385',1,'engine::InputDeviceInstance::WaveInputDestination']]],
-  ['_7ewaveinputdevice_324',['~WaveInputDevice',['../classengine_1_1WaveInputDevice.html#a90160dd12dc1536cd294ce2c9025c30d',1,'engine::WaveInputDevice']]],
-  ['_7ewaveinputdevicenode_325',['~WaveInputDeviceNode',['../classengine_1_1WaveInputDeviceNode.html#a22754435918874c65700be43d6f27186',1,'engine::WaveInputDeviceNode']]],
-  ['_7ewaveinputrecordingthread_326',['~WaveInputRecordingThread',['../classengine_1_1WaveInputRecordingThread.html#a5f62106ed1c5cc1aedcbc35d2ea6a736',1,'engine::WaveInputRecordingThread']]],
-  ['_7ewaveoutputdevice_327',['~WaveOutputDevice',['../classengine_1_1WaveOutputDevice.html#a7341fb657f67f57597ac237d1575d4f4',1,'engine::WaveOutputDevice']]]
+  ['_7ewatchdog_321',['~Watchdog',['../structengine_1_1PluginScanHelpers_1_1PluginScanChildProcess_1_1Watchdog.html#a4e6080cb31cc71d1cdeb83ce6a5e657d',1,'engine::PluginScanHelpers::PluginScanChildProcess::Watchdog']]],
+  ['_7ewaveaudioclip_322',['~WaveAudioClip',['../classengine_1_1WaveAudioClip.html#a4367fc077cb4b221bceb56fe43cf3d99',1,'engine::WaveAudioClip']]],
+  ['_7ewavecompmanager_323',['~WaveCompManager',['../classengine_1_1WaveCompManager.html#acc816ecf2638d7002341c3588cd78a66',1,'engine::WaveCompManager']]],
+  ['_7ewaveinputdestination_324',['~WaveInputDestination',['../structengine_1_1InputDeviceInstance_1_1WaveInputDestination.html#ae5db772bf245daf50e009e5d07846385',1,'engine::InputDeviceInstance::WaveInputDestination']]],
+  ['_7ewaveinputdevice_325',['~WaveInputDevice',['../classengine_1_1WaveInputDevice.html#a90160dd12dc1536cd294ce2c9025c30d',1,'engine::WaveInputDevice']]],
+  ['_7ewaveinputdevicenode_326',['~WaveInputDeviceNode',['../classengine_1_1WaveInputDeviceNode.html#a22754435918874c65700be43d6f27186',1,'engine::WaveInputDeviceNode']]],
+  ['_7ewaveinputrecordingthread_327',['~WaveInputRecordingThread',['../classengine_1_1WaveInputRecordingThread.html#a5f62106ed1c5cc1aedcbc35d2ea6a736',1,'engine::WaveInputRecordingThread']]],
+  ['_7ewaveoutputdevice_328',['~WaveOutputDevice',['../classengine_1_1WaveOutputDevice.html#a7341fb657f67f57597ac237d1575d4f4',1,'engine::WaveOutputDevice']]]
 ];

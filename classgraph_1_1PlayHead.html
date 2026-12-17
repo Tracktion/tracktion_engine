@@ -554,6 +554,7 @@ Static Public Member Functions</h2></td></tr>
 </div><div class="memdoc">
 
 <p>Sets a playback range and whether to loop or not. </p>
+<p>Looping is only enabled if the range is non-empty. </p>
 
 <p class="reference">References <a class="el" href="#a3a60b16f6a9c20388d259364f70b4161">getLoopRange()</a>, <a class="el" href="#a8b5e1b2f3064ce965f5465d5eb44e3f5">getPosition()</a>, <a class="el" href="#a237da32192c823a5ed1cce8cd6f4acad">setLoopRange()</a>, and <a class="el" href="#ae2ddbb5eb3e70c6638ee35eeaffe5d54">setPosition()</a>.</p>
 
@@ -798,6 +799,7 @@ Static Public Member Functions</h2></td></tr>
 </div><div class="memdoc">
 
 <p>Converts a linear timeline position to a position wrapped in the loop. </p>
+<p>If the loop range is empty the position is returned unchanged. </p>
 
 <p class="reference">References <a class="el" href="#a2aae849bb9641c05cb4443efcc698a85">linearPositionToLoopPosition()</a>.</p>
 

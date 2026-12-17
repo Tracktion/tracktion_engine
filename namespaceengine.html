@@ -1249,6 +1249,8 @@ Functions</h2></td></tr>
 <tr class="memdesc:aa6be8ec001af21dc48be3e197360aa86"><td class="mdescLeft">&#160;</td><td class="mdescRight">Loads an edit from a file, ready for playback / editing.  <br /></td></tr>
 <tr class="memitem:af86bc48fc039cc202eb79a3d7f0bab99" id="r_af86bc48fc039cc202eb79a3d7f0bab99"><td class="memItemLeft" align="right" valign="top">std::unique_ptr&lt; <a class="el" href="classengine_1_1Edit.html">Edit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#af86bc48fc039cc202eb79a3d7f0bab99">loadEditFromState</a> (<a class="el" href="classengine_1_1Engine.html">Engine</a> &amp;, const juce::ValueTree &amp;, <a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21">Edit::EditRole</a> role=<a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21a191e89b5b5dc9713ae80c7067624b235">Edit::EditRole::forEditing</a>, <a class="el" href="structengine_1_1Edit_1_1LoadContext.html">Edit::LoadContext</a> *=nullptr)</td></tr>
 <tr class="memdesc:af86bc48fc039cc202eb79a3d7f0bab99"><td class="mdescLeft">&#160;</td><td class="mdescRight">Loads an edit from a ValueTree, ready for playback / editing.  <br /></td></tr>
+<tr class="memitem:a7f4657400c2b11987f3578b37f83258f" id="r_a7f4657400c2b11987f3578b37f83258f"><td class="memItemLeft" align="right" valign="top">std::unique_ptr&lt; <a class="el" href="classengine_1_1Edit.html">Edit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a7f4657400c2b11987f3578b37f83258f">loadEditFromState</a> (<a class="el" href="classengine_1_1Engine.html">Engine</a> &amp;, const juce::ValueTree &amp;, const juce::File &amp;editFile, <a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21">Edit::EditRole</a> role=<a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21a191e89b5b5dc9713ae80c7067624b235">Edit::EditRole::forEditing</a>, <a class="el" href="structengine_1_1Edit_1_1LoadContext.html">Edit::LoadContext</a> *=nullptr)</td></tr>
+<tr class="memdesc:a7f4657400c2b11987f3578b37f83258f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Loads an edit from a ValueTree, ready for playback / editing, as if it had been loaded from editFile.  <br /></td></tr>
 <tr class="memitem:ac4ec9bd3bc212fb80571cff6980d1d6d" id="r_ac4ec9bd3bc212fb80571cff6980d1d6d"><td class="memItemLeft" align="right" valign="top">std::unique_ptr&lt; <a class="el" href="classengine_1_1Edit.html">Edit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ac4ec9bd3bc212fb80571cff6980d1d6d">createEmptyEdit</a> (<a class="el" href="classengine_1_1Engine.html">Engine</a> &amp;, const juce::File &amp;)</td></tr>
 <tr class="memdesc:ac4ec9bd3bc212fb80571cff6980d1d6d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Creates a new edit for a file, ready for playback / editing.  <br /></td></tr>
 <tr class="memitem:a1099fe34f29d6542a732ebe627c6bd32" id="r_a1099fe34f29d6542a732ebe627c6bd32"><td class="memItemLeft" align="right" valign="top">juce::ValueTree&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a1099fe34f29d6542a732ebe627c6bd32">loadEditFromProjectManager</a> (<a class="el" href="classengine_1_1ProjectManager.html">ProjectManager</a> &amp;, <a class="el" href="classengine_1_1ProjectItemRef.html">ProjectItemRef</a>)</td></tr>
@@ -4996,7 +4998,7 @@ template&lt;typename ClipType&gt; </div>
 </div>
 </div>
 <a id="af86bc48fc039cc202eb79a3d7f0bab99" name="af86bc48fc039cc202eb79a3d7f0bab99"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#af86bc48fc039cc202eb79a3d7f0bab99">&#9670;&#160;</a></span>loadEditFromState()</h2>
+<h2 class="memtitle"><span class="permalink"><a href="#af86bc48fc039cc202eb79a3d7f0bab99">&#9670;&#160;</a></span>loadEditFromState() <span class="overload">[1/2]</span></h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -5028,7 +5030,48 @@ template&lt;typename ClipType&gt; </div>
 
 <p class="reference">References <a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21a191e89b5b5dc9713ae80c7067624b235">engine::Edit::forEditing</a>, and <a class="el" href="#af86bc48fc039cc202eb79a3d7f0bab99">loadEditFromState()</a>.</p>
 
-<p class="reference">Referenced by <a class="el" href="#af86bc48fc039cc202eb79a3d7f0bab99">loadEditFromState()</a>.</p>
+<p class="reference">Referenced by <a class="el" href="#a7f4657400c2b11987f3578b37f83258f">loadEditFromState()</a>, and <a class="el" href="#af86bc48fc039cc202eb79a3d7f0bab99">loadEditFromState()</a>.</p>
+
+</div>
+</div>
+<a id="a7f4657400c2b11987f3578b37f83258f" name="a7f4657400c2b11987f3578b37f83258f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7f4657400c2b11987f3578b37f83258f">&#9670;&#160;</a></span>loadEditFromState() <span class="overload">[2/2]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::unique_ptr&lt; <a class="el" href="classengine_1_1Edit.html">Edit</a> &gt; engine::loadEditFromState </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="classengine_1_1Engine.html">Engine</a> &amp;</td>          <td class="paramname"><span class="paramname"><em></em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const juce::ValueTree &amp;</td>          <td class="paramname"><span class="paramname"><em></em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const juce::File &amp;</td>          <td class="paramname"><span class="paramname"><em>editFile</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21">Edit::EditRole</a></td>          <td class="paramname"><span class="paramname"><em>role</em></span><span class="paramdefsep"> = </span><span class="paramdefval"><a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21a191e89b5b5dc9713ae80c7067624b235">Edit::EditRole::forEditing</a></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structengine_1_1Edit_1_1LoadContext.html">Edit::LoadContext</a> *</td>          <td class="paramname"><span class="paramname"><em></em></span><span class="paramdefsep"> = </span><span class="paramdefval">nullptr</span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Loads an edit from a ValueTree, ready for playback / editing, as if it had been loaded from editFile. </p>
+<p>The <a class="el" href="classengine_1_1Edit.html" title="The Tracktion Edit class!">Edit</a>'s editFileRetriever returns editFile, so clip sources stored relative to it are resolved as the <a class="el" href="classengine_1_1Edit.html" title="The Tracktion Edit class!">Edit</a> loads. Use this when the state came from (or will be saved to) a file, e.g. to restore a snapshot of a saved <a class="el" href="classengine_1_1Edit.html" title="The Tracktion Edit class!">Edit</a>. The file doesn't have to exist. An empty editFile behaves like the overload without one: the <a class="el" href="classengine_1_1Edit.html" title="The Tracktion Edit class!">Edit</a> finds its file from its <a class="el" href="classengine_1_1ProjectItem.html" title="Represents a file-based resource that is used in a project.">ProjectItem</a>. </p>
+
+<p class="reference">References <a class="el" href="classengine_1_1Edit.html#a1e447bd9dfcd8064324bf41df9002c21a191e89b5b5dc9713ae80c7067624b235">engine::Edit::forEditing</a>, and <a class="el" href="#af86bc48fc039cc202eb79a3d7f0bab99">loadEditFromState()</a>.</p>
 
 </div>
 </div>
