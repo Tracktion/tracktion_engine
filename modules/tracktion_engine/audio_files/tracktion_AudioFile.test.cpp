@@ -325,7 +325,8 @@ TEST_SUITE ("tracktion_engine")
                                                     TestFormat { formats.getAiffFormat(),         24, 1.0e-6f },
                                                     TestFormat { formats.getFlacFormat(),         24, 1.0e-6f },
                                                     TestFormat { formats.getOggFormat(),          16, 0.05f },
-                                                    TestFormat { formats.getFrozenFileFormat(),   32, 0.0f } })
+                                                    // The writer's JUCE_UNDENORMALISE rounds samples slightly on Intel
+                                                    TestFormat { formats.getFrozenFileFormat(),   32, 1.0e-7f } })
         {
             CAPTURE (format->getFormatName().toStdString());
             CAPTURE (bitDepth);
