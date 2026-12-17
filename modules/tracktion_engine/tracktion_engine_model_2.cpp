@@ -42,6 +42,7 @@ using namespace std::literals;
 #include "model/tracks/tracktion_ClipSlot.cpp"
 #include "model/tracks/tracktion_ClipSlot.test.cpp"
 #include "model/tracks/tracktion_ClipTrack.cpp"
+#include "model/tracks/tracktion_ClipTrack.test.cpp"
 #include "model/tracks/tracktion_MarkerTrack.cpp"
 #include "model/tracks/tracktion_MasterTrack.cpp"
 #include "model/tracks/tracktion_TempoTrack.cpp"
