@@ -91,9 +91,9 @@ public:
         }
     }
     
-    bool write (const int** samplesToWrite, int numSamples) override
+    bool writeSampleData (juce::ConstChannelsSlice& source) override
     {
-        return writer != nullptr && writer->write (samplesToWrite, numSamples);
+        return writer != nullptr && writer->writeSampleData (source);
     }
     
 private:

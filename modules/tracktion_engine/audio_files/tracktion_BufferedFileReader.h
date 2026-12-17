@@ -40,7 +40,7 @@ public:
     /** Destructor. */
     ~BufferedFileReader() override;
 
-    /** Sets a number of milliseconds that the reader can block for in its readSamples()
+    /** Sets a number of milliseconds that the reader can block for in its readSampleData()
         method before giving up and returning silence.
 
         A value of less that 0 means "wait forever".
@@ -55,8 +55,7 @@ public:
 
     //==============================================================================
     /** @internal */
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override;
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override;
 
 private:
     struct BufferedBlock

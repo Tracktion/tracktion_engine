@@ -33,6 +33,7 @@
 #define ENGINE_UNIT_TESTS_CLIP_BEAT_CONVERSIONS         1
 #define ENGINE_UNIT_TESTS_CLIP_DEFAULTS                 1
 #define ENGINE_UNIT_TESTS_CLIPSLOT                      1
+#define ENGINE_UNIT_TESTS_CLIPTRACK                     1
 #define ENGINE_UNIT_TESTS_CLIP_LAUNCHER                 1
 #define ENGINE_UNIT_TESTS_COMP_MANAGER                  1
 #define ENGINE_UNIT_TESTS_CONSTRAINED_CACHED_VALUE      1

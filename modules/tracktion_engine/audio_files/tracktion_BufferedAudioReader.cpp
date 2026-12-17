@@ -37,37 +37,25 @@ BufferedAudioReader::~BufferedAudioReader()
 
 float BufferedAudioReader::getProportionComplete() const
 {
-    return source->lengthInSamples == 0 ? 0.0f
+    return sourceLength == 0 ? 0.0f
             : float (validEnd.load (std::memory_order_relaxed)) / float (sourceLength);
 }
 
-bool BufferedAudioReader::readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                                       juce::int64 startSampleInFile, int numSamples)
+bool BufferedAudioReader::readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile)
 {
-    clearSamplesBeyondAvailableLength (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                       startSampleInFile, numSamples, lengthInSamples);
+    const auto numSamples = destChannels.getNumFramesRemaining();
+    const auto endSampleInFile = startSampleInFile + numSamples;
 
-    if (numSamples <= 0)
-        return true;
-
-    using namespace choc::buffer;
-    const auto srcRange = FrameRange { static_cast<FrameCount> (startSampleInFile),
-                                       static_cast<FrameCount> (startSampleInFile + numSamples) };
-    const auto srcView = data.getFrameRange (srcRange);
-
-    const auto numChannelsToRead = std::min (srcView.getNumChannels(), static_cast<FrameCount> (numDestChannels));
-    const auto destSize = choc::buffer::Size::create (numChannelsToRead, numSamples);
-    const auto destView = createChannelArrayView (reinterpret_cast<float* const*> (destSamples),
-                                                  destSize.getChannelRange().size(),
-                                                  destSize.getFrameRange().size());
-
-    if (validEnd.load (std::memory_order_acquire) < srcRange.end)
+    if (static_cast<juce::int64> (validEnd.load (std::memory_order_acquire)) < endSampleInFile)
     {
-        destView.clear();
+        destChannels.writeSilence (numSamples);
         return false;
     }
 
-    copyIntersectionAndClearOutside (destView, srcView);
+    const auto view = data.getView();
+    const juce::ConstChannelsSlice bufferedSamples (juce::Span<const float* const> (view.data.channels, view.getNumChannels()),
+                                                    endSampleInFile);
+    destChannels.writeSamplesFrom (bufferedSamples.advanced (startSampleInFile));
 
     return true;
 }

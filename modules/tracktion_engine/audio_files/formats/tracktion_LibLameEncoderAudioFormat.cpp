@@ -323,35 +323,34 @@ public:
         finish();
     }
 
-    bool write (const int** samplesToWrite, int numSamples) override
+    bool writeSampleData (juce::ConstChannelsSlice& source) override
     {
         if (gfp == nullptr)
             return false;
 
-        if (numSamples <= 0)
-            return true;
+        const auto numChans = (int) numChannels;
 
-        auto numChans = (int) numChannels;
-        scratch.setSize (numChans, numSamples, false, false, true);
-
-        for (int i = 0; i < numChans; ++i)
+        while (source.getNumFramesRemaining() > 0)
         {
-            auto dest = scratch.getWritePointer (i);
+            const auto numSamples = (int) std::min (source.getNumFramesRemaining(), (juce::int64) maxSamplesPerBlock);
+            scratch.setSize (numChans, numSamples, false, false, true);
+            source.readSamplesInto ({ juce::Span<float* const> (scratch.getArrayOfWritePointers(), (size_t) numChans), numSamples });
 
-            // JUCE always hands over 32-bit ints here, whatever the nominal bit depth
-            if (auto src = samplesToWrite != nullptr ? samplesToWrite[i] : nullptr)
-                juce::FloatVectorOperations::convertFixedToFloat (dest, src, intToFloatScale, numSamples);
-            else
-                juce::FloatVectorOperations::clear (dest, numSamples);
+            // Floating-point sources can go over full scale, which MP3 decoders don't all handle the same way
+            for (int i = 0; i < numChans; ++i)
+                juce::FloatVectorOperations::clip (scratch.getWritePointer (i), scratch.getReadPointer (i), -1.0f, 1.0f, numSamples);
+
+            auto left  = scratch.getReadPointer (0);
+            auto right = numChans > 1 ? scratch.getReadPointer (1) : left;
+
+            auto dest = prepareEncodeBuffer (numSamples);
+
+            if (! writeEncodedBytes (lame->lame_encode_buffer_ieee_float (gfp, left, right, numSamples,
+                                                                          dest, (int) mp3Buffer.getSize())))
+                return false;
         }
 
-        auto left  = scratch.getReadPointer (0);
-        auto right = numChans > 1 ? scratch.getReadPointer (1) : left;
-
-        auto dest = prepareEncodeBuffer (numSamples);
-
-        return writeEncodedBytes (lame->lame_encode_buffer_ieee_float (gfp, left, right, numSamples,
-                                                                       dest, (int) mp3Buffer.getSize()));
+        return true;
     }
 
     bool flush() override
@@ -457,7 +456,7 @@ private:
     }
 
     //==============================================================================
-    static constexpr float intToFloatScale = 1.0f / (float) 0x7fffffff;
+    static constexpr int maxSamplesPerBlock = 16384;
 
     const std::shared_ptr<LameLibrary> lame;
     liblame::lame_t gfp = nullptr;
