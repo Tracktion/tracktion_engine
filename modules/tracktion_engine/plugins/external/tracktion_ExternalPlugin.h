@@ -239,6 +239,12 @@ private:
 
     juce::Array<ExternalAutomatableParameter*> autoParamForParamNumbers;
 
+    // For plugins that replace their parameters, this holds one for every ID the instance has had,
+    // so if an ID is removed and comes back, anything still using its parameter works again
+    juce::ReferenceCountedArray<ExternalAutomatableParameter> replaceableParameters;
+    std::atomic<bool> usesReplaceableParameters { false };
+    uint64_t lastInstanceStateID = 0;
+
     //==============================================================================
     void startPluginInstanceCreation (const juce::PluginDescription&);
     void completePluginInstanceCreation (std::unique_ptr<juce::AudioPluginInstance>);
@@ -251,6 +257,7 @@ private:
     //==============================================================================
     void doFullInitialisation();
     void buildParameterList();
+    void addReplaceableParameters (const ReplaceableParameterList&);
     void refreshParameterValues();
     void updateDebugName();
     void processPluginBlock (juce::AudioPluginInstance&, const PluginRenderContext&, bool processedBypass);
