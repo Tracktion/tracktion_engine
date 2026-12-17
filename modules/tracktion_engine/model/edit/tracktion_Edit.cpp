@@ -2165,7 +2165,12 @@ void Edit::deleteTrack (Track* t)
             const bool clearWave = wid.isEnabled();
             const bool clearMidi = mid.isEnabled();
 
-            if (clearWave || clearMidi)
+            // A disabled track device can still have an instance, which mustn't outlive the device
+            auto epc = getCurrentPlaybackContext();
+            const bool hasInstance = epc != nullptr
+                                      && (epc->getInputFor (&wid) != nullptr || epc->getInputFor (&mid) != nullptr);
+
+            if (clearWave || clearMidi || hasInstance)
             {
                 getTransport().freePlaybackContext();
 

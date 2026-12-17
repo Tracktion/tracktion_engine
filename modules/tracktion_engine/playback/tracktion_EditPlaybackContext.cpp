@@ -623,8 +623,8 @@ void EditPlaybackContext::rebuildDeviceList()
 
 void EditPlaybackContext::removeInstanceForDevice (InputDevice& device)
 {
-    // Keep the instances alive until after reallocating because the nodes will refer to them
-    juce::OwnedArray<InputDeviceInstance> removedInstances;
+    // Any graph still using these instances keeps them alive until it is destroyed
+    juce::ReferenceCountedArray<InputDeviceInstance> removedInstances;
 
     for (int i = midiInputs.size(); --i >= 0;)
         if (&midiInputs.getUnchecked (i)->owner == &device)
@@ -634,8 +634,27 @@ void EditPlaybackContext::removeInstanceForDevice (InputDevice& device)
         if (&waveInputs.getUnchecked (i)->owner == &device)
             removedInstances.add (waveInputs.removeAndReturn (i));
 
-    if (! removedInstances.isEmpty() && isAllocated)
+    if (removedInstances.isEmpty())
+        return;
+
+    if (isAllocated)
         reallocate();
+
+    // Stop any recordings now rather than when the last graph using the instance is destroyed
+    InputDeviceInstance::StopRecordingParameters params;
+    params.unloopedTimeToEndRecording = getUnloopedPosition();
+    params.isLooping = transport.looping;
+    params.markedRange = transport.getLoopRange();
+
+    for (auto idi : removedInstances)
+        idi->prepareToStopRecording (params.targetsToStop);
+
+    for (auto idi : removedInstances)
+        (void) idi->stopRecording (params);
+
+    // The device can be deleted before a graph lets go of its instance
+    for (auto idi : removedInstances)
+        idi->detachFromDevice();
 }
 
 void EditPlaybackContext::addWaveInputDeviceInstance (InputDevice& device)
@@ -781,12 +800,12 @@ juce::Result EditPlaybackContext::startRecording (TimePosition start, TimePositi
     };
 
     for (int i = waveInputs.size(); --i >= 0 && ! anyContextHasErrors();)
-        if (auto wi = waveInputs.getUnchecked (i))
+        if (auto wi = waveInputs.getObjectPointerUnchecked (i))
             if (wi->isRecordingActive())
                 inputAndContexts.push_back ({ wi, wi->prepareToRecord (getDefaultRecordingParameters (*this, start, punchIn)) });
 
     for (int i = midiInputs.size(); --i >= 0 && ! anyContextHasErrors();)
-        if (auto mi = midiInputs.getUnchecked (i))
+        if (auto mi = midiInputs.getObjectPointerUnchecked (i))
             if (mi->isRecordingActive())
                 inputAndContexts.push_back ({ mi, mi->prepareToRecord (getDefaultRecordingParameters (*this, start, punchIn)) });
 

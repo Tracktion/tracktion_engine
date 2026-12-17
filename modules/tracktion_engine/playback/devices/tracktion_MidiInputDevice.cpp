@@ -787,7 +787,13 @@ public:
 
     ~MidiInputDeviceInstanceBase() override
     {
-        getMidiInput().removeInstance (this);
+        MidiInputDeviceInstanceBase::detachFromDevice();
+    }
+
+    void detachFromDevice() override
+    {
+        if (! std::exchange (hasDetachedFromDevice, true))
+            getMidiInput().removeInstance (this);
     }
 
     bool isRecordingActive() const override

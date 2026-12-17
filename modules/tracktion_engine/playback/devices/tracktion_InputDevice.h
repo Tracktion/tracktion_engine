@@ -81,11 +81,17 @@ protected:
     Whereas InputDevice[s] are Engine level objects, instances apply to an Edit
     and can therefore be assigned to slots/tracks etc.
     @see EditInputDevices
+
+    Instances are owned by their EditPlaybackContext but are reference counted so
+    that playback graph nodes using them can keep them alive until the last graph
+    referring to them has been destroyed.
 */
-class InputDeviceInstance   : protected juce::ValueTree::Listener
+class InputDeviceInstance   : public juce::ReferenceCountedObject,
+                              protected juce::ValueTree::Listener
 {
 public:
     struct Destination;
+    using Ptr = juce::ReferenceCountedObjectPtr<InputDeviceInstance>;
 
     //==============================================================================
     //==============================================================================
@@ -94,6 +100,13 @@ public:
 
     /** Destructor. */
     ~InputDeviceInstance() override;
+
+    /** @internal
+        Called by the EditPlaybackContext when it removes this instance. A playback
+        graph can keep the instance alive for longer than its InputDevice, so after
+        this the instance must not refer to the device when it is destroyed.
+    */
+    virtual void detachFromDevice() = 0;
 
     /** Returns the InputDevice this instance belongs to. */
     InputDevice& getInputDevice() noexcept      { return owner; }
@@ -379,6 +392,8 @@ protected:
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override;
 
     ClipSlot* getFreeSlot (AudioTrack&);
+
+    bool hasDetachedFromDevice = false;
 
 private:
     mutable AsyncCaller trackDeviceEnabler, recordStatusUpdater;

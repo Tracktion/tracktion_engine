@@ -236,6 +236,14 @@ public:
 
     ~WaveInputDeviceInstance() override
     {
+        WaveInputDeviceInstance::detachFromDevice();
+    }
+
+    void detachFromDevice() override
+    {
+        if (std::exchange (hasDetachedFromDevice, true))
+            return;
+
         StopRecordingParameters params;
         params.unloopedTimeToEndRecording = context.getUnloopedPosition();
         params.isLooping = context.transport.looping;

@@ -65,7 +65,7 @@ private:
 
     bool callInputWhileMuted = false;
     bool processMidiWhileMuted = false;
-    juce::Array<InputDeviceInstance*> inputDevicesToMuteFor;
+    juce::ReferenceCountedArray<InputDeviceInstance> inputDevicesToMuteFor;
 
     //==============================================================================
     bool isBeingPlayed() const;
