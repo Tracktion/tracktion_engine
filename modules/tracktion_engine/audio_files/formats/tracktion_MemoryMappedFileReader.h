@@ -35,11 +35,9 @@ struct MemoryMappedFileReader    : public AudioFormatReaderWithTimeout
     }
 
     /** @internal */
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        return source->reader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                            startSampleInFile, numSamples);
+        return source->reader->readSampleData (destChannels, startSampleInFile);
     }
 
 private:
@@ -73,11 +71,9 @@ public:
     }
 
     /** @internal */
-    bool readSamples (int* const* destSamples, int numDestChannels, int startOffsetInDestBuffer,
-                      juce::int64 startSampleInFile, int numSamples) override
+    bool readSampleData (juce::ChannelsSlice& destChannels, juce::int64 startSampleInFile) override
     {
-        return source->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer,
-                                    startSampleInFile, numSamples);
+        return source->readSampleData (destChannels, startSampleInFile);
     }
 
 private:

@@ -27,6 +27,47 @@ static void clearSetOfChannels (int* const* channels, int numChannels, int offse
             juce::FloatVectorOperations::clear (chan + offset, numSamples);
 }
 
+/** Reads samples in the reader's native type, so the channels are really floats if it usesFloatingPointData.
+    Anything past the end of the file, and any channels the reader doesn't have, are cleared.
+*/
+static bool readNativeSamples (juce::AudioFormatReader& reader, int* const* destSamples, int numDestChannels,
+                               int startOffsetInDestBuffer, SampleCount startSample, int numSamples)
+{
+    jassert (startSample >= 0);
+    const auto numChannelsToRead = std::min (numDestChannels, (int) reader.numChannels);
+
+    if (numDestChannels > numChannelsToRead)
+        clearSetOfChannels (destSamples + numChannelsToRead, numDestChannels - numChannelsToRead, startOffsetInDestBuffer, numSamples);
+
+    if (numChannelsToRead <= 0 || numSamples <= 0)
+        return true;
+
+    auto readInto = [&] (auto* const* channels)
+    {
+        using SampleType = std::remove_pointer_t<std::remove_cv_t<std::remove_pointer_t<decltype (channels)>>>;
+
+        auto dest = juce::ChannelsSlice (juce::Span<SampleType* const> (channels, (size_t) numChannelsToRead),
+                                         startOffsetInDestBuffer + numSamples).advanced (startOffsetInDestBuffer);
+        const auto numAvailable = std::clamp<SampleCount> (reader.lengthInSamples - startSample, 0, numSamples);
+        bool ok = true;
+
+        if (numAvailable > 0)
+        {
+            auto available = dest.withClampedLengthInFrames (numAvailable);
+            ok = reader.readSampleData (available, startSample);
+            dest.skip (numAvailable - available.getNumFramesRemaining());
+        }
+
+        dest.writeSilence (dest.getNumFramesRemaining());
+        return ok;
+    };
+
+    if (reader.usesFloatingPointData)
+        return readInto (reinterpret_cast<float* const*> (destSamples));
+
+    return readInto (destSamples);
+}
+
 //==============================================================================
 //==============================================================================
 struct AudioFileCache::ScopedFileRead
@@ -409,7 +450,7 @@ public:
             {
                 auto numThisTime = int (std::min<int64_t> (numSamples, l.reader->getMappedSection().getEnd() - startSample));
 
-                l.reader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, startSample, numThisTime);
+                readNativeSamples (*l.reader, destSamples, numDestChannels, startOffsetInDestBuffer, startSample, numThisTime);
 
                 startSample += numThisTime;
                 startOffsetInDestBuffer += numThisTime;
@@ -988,7 +1029,7 @@ bool AudioFileCache::Reader::readSamples (int* const* destSamples, int numDestCh
         else
         {
             fallbackReader->setReadTimeout (timeoutMs);
-            allOk = fallbackReader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numSamples);
+            allOk = readNativeSamples (*fallbackReader, destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numSamples);
         }
 
         readPos += numSamples;
@@ -1008,7 +1049,7 @@ bool AudioFileCache::Reader::readSamples (int* const* destSamples, int numDestCh
             else
             {
                 fallbackReader->setReadTimeout (timeoutMs);
-                allOk = fallbackReader->readSamples (destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numToRead) && allOk;
+                allOk = readNativeSamples (*fallbackReader, destSamples, numDestChannels, startOffsetInDestBuffer, readPos, numToRead) && allOk;
             }
 
             readPos += numToRead;

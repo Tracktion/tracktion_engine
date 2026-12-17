@@ -3,6 +3,20 @@
 ___
 
 ### Change
+The engine now needs a version of JUCE with `AudioFormatReader::readSampleData` and `AudioFormatWriter::writeSampleData`. At the time of writing that is JUCE's `develop` branch, as no release up to 9.0.7 has them.
+
+#### Possible Issues
+The engine won't compile with an older JUCE. The engine's own `juce::AudioFormatReader` and `juce::AudioFormatWriter` subclasses, e.g. `BufferedAudioReader`, `BufferedFileReader` and `MemoryMappedFileReader`, now override the new functions instead of `readSamples` and `write`. Calling the old functions on them still works as JUCE forwards them, but a subclass of one of them that overrides the old function will no longer be called. `AudioFileCache::Reader::readSamples` and `AudioFileWriter::appendBuffer` haven't changed.
+
+#### Workaround
+Use the JUCE commit in `modules/juce` or later. In your own readers and writers, override `readSampleData` and `writeSampleData`.
+
+#### Rationale
+JUCE has deprecated `readSamples` and `write`. Readers that only override the old functions still work, but JUCE reads them through a temporary buffer, which is an extra copy and an allocation.
+
+___
+
+### Change
 A clip whose playback file can't be read, and that isn't going to generate one, no longer gets a node in the playback graph.
 
 #### Possible Issues
