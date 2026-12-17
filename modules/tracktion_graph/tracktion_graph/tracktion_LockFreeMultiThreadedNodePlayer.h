@@ -214,6 +214,21 @@ public:
                 std::this_thread::yield();
         }
 
+        /** Returns true if a retired PreparedNode can be destroyed now, without waiting.
+            That's when it's no longer the one published to the pool threads and no
+            pool threads are inside a process() call. A pool thread that enters
+            process() after this returns true loads currentPreparedNode after the
+            check here (both are sequentially-consistent), so can only see a newer one.
+            Call this from a non-real-time thread once the retired PreparedNode is no
+            longer reachable via setCurrentNode.
+        */
+        bool canReclaimRetiredNode (const LockFreeMultiThreadedNodePlayer::PreparedNode* retired) const
+        {
+            // currentPreparedNode must be checked first, see above
+            return currentPreparedNode.load() != retired
+                && numActiveProcessCalls.load() == 0;
+        }
+
         /** Sets the current PreparedNode in use.
             Once set, this must stay alive until a newer PreparedNode has been set
             here and waitForThreadsToQuiesce has subsequently returned.
@@ -280,6 +295,16 @@ public:
         processing threads and restart them again afterwrds.
     */
     void clearNode();
+
+    /** Destroys the previous graph if the audio thread has swapped in a newer one
+        and no threads can still be reading it. Without this, a retired graph (and
+        the plugins, files etc. its Nodes hold) is only freed by the next setNode
+        or clearNode call.
+        This never blocks. Returns true if nothing retired is left, or false if
+        there may still be a graph to free so this should be called again later.
+        Call this from the same thread as setNode and clearNode, never concurrently with them.
+    */
+    bool freeRetiredGraph();
 
     /** Returns the current sample rate. */
     double getSampleRate() const

@@ -181,6 +181,18 @@ void LockFreeMultiThreadedNodePlayer::clearNode()
     createThreads();
 }
 
+bool LockFreeMultiThreadedNodePlayer::freeRetiredGraph()
+{
+    // The retired PreparedNode is destroyed here, outside the LockFreeObject's lock
+    auto retiredPreparedNode = preparedNodeObject.tryTakeRetiredNonRealTime ([this] (const PreparedNode* retired)
+                                                                             {
+                                                                                 return threadPool->canReclaimRetiredNode (retired);
+                                                                             });
+    retiredPreparedNode.reset();
+
+    return ! preparedNodeObject.hasPendingOrRetiredNonRealTime();
+}
+
 //==============================================================================
 void LockFreeMultiThreadedNodePlayer::enablePooledMemoryAllocations (bool usePool)
 {

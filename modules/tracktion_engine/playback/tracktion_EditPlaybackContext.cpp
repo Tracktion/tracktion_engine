@@ -199,6 +199,9 @@ struct EditPlaybackContext::NodePlaybackContext
 
     void setNode (std::unique_ptr<Node> node, double sampleRate, int blockSize)
     {
+        // The timer started below frees retired graphs on the message thread,
+        // so this has to run there too or the two could run concurrently
+        TRACKTION_ASSERT_MESSAGE_THREAD
         jassert (sampleRate > 0.0);
         jassert (blockSize > 0);
         nodeSampleRate = sampleRate;
@@ -209,10 +212,15 @@ struct EditPlaybackContext::NodePlaybackContext
 
         if (auto currentNode = player.getNode())
             latencySamples = currentNode->getNodeProperties().latencyNumSamples;
+
+        // Once the audio thread swaps the new graph in, the previous one is retired
+        // but nothing frees it until the next graph is set, so free it from the timer
+        retiredGraphTimer.startTimerHz (2);
     }
 
     void clearNode()
     {
+        retiredGraphTimer.stopTimer();
         player.clearNode();
         nodeSampleRate = 0.0;
         nodeBlockSize = 0;
@@ -492,6 +500,13 @@ private:
 
     // The beats of the loop the transport last gave the playhead, which is only in whole samples
     crill::seqlock_object<BeatRange> loopBeats { BeatRange() };
+
+    // Declared after the player so it is stopped before the player is destroyed
+    LambdaTimer retiredGraphTimer { [this]
+                                    {
+                                        if (player.freeRetiredGraph())
+                                            retiredGraphTimer.stopTimer();
+                                    } };
 
     juce::Range<int64_t> getReferenceSampleRange() const
     {
