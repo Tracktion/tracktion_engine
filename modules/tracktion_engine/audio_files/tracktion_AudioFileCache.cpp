@@ -48,7 +48,7 @@ static bool readNativeSamples (juce::AudioFormatReader& reader, int* const* dest
 
         auto dest = juce::ChannelsSlice (juce::Span<SampleType* const> (channels, (size_t) numChannelsToRead),
                                          startOffsetInDestBuffer + numSamples).advanced (startOffsetInDestBuffer);
-        const auto numAvailable = std::clamp (reader.lengthInSamples - startSample, SampleCount (0), SampleCount (numSamples));
+        const auto numAvailable = std::clamp<SampleCount> (reader.lengthInSamples - startSample, 0, numSamples);
         bool ok = true;
 
         if (numAvailable > 0)

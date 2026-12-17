@@ -404,6 +404,9 @@ TEST_SUITE ("tracktion_engine")
                 for (juce::AudioBuffer<float> lastSample (numChannels, 1); ! source->read (&lastSample, 0, 1, numSamples - 1, true, true);)
                     juce::Thread::sleep (1);
 
+                // The source reader is deleted once the file's loaded, so this mustn't use it
+                CHECK_EQ (source->getProportionComplete(), 1.0f);
+
                 checkReader (*source);
 
                 BufferedFileReaderWrapper wrapper (source);
