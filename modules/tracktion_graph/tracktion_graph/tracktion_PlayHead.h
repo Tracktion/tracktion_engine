@@ -247,13 +247,20 @@ inline void PlayHead::overridePosition (int64_t newPosition)
 
 inline int64_t PlayHead::clipToLoopRange (int64_t position) const
 {
-    if (looping && rollInToLoop)
-        return std::min (position, timelinePlayRange.load().getEnd());
+    if (! looping)
+        return position;
 
-    if (looping)
-        return timelinePlayRange.load().clipValue (position);
+    const auto loopRange = timelinePlayRange.load();
 
-    return position;
+    // The looping flag and range are separate atomics so the range can be empty
+    // here if the loop's being turned off
+    if (loopRange.isEmpty())
+        return position;
+
+    if (rollInToLoop)
+        return std::min (position, loopRange.getEnd());
+
+    return loopRange.clipValue (position);
 }
 
 //==============================================================================
