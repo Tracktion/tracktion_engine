@@ -1146,11 +1146,18 @@ bool WaveCompManager::renderTake (CompRenderContext& context, Edit& edit, AudioF
         return false;
 
     auto sampleRate = writer.getSampleRate();
-    auto nodePlayer = std::make_unique<TracktionNodePlayer> (std::move (combiningNode), processState, sampleRate, blockSize,
-                                                             getPoolCreatorFunction (ThreadPoolStrategy::realTime));
+    std::unique_ptr<TracktionNodePlayer> nodePlayer;
 
-    nodePlayer->setNumThreads (0);
-    nodePlayer->prepareToPlay (sampleRate, (int) blockSize);
+    // The player's Node and threads have to be set on the message thread.
+    // This fails if the job is asked to exit before that can happen
+    if (! callBlockingCatching ([&]
+                                {
+                                    nodePlayer = std::make_unique<TracktionNodePlayer> (std::move (combiningNode), processState, sampleRate, blockSize,
+                                                                                        getPoolCreatorFunction (ThreadPoolStrategy::realTime));
+                                    nodePlayer->setNumThreads (0);
+                                    nodePlayer->prepareToPlay (sampleRate, (int) blockSize);
+                                }))
+        return false;
 
     auto audioBuffer = choc::buffer::ChannelArrayBuffer<float> ((choc::buffer::ChannelCount) writer.getNumChannels(),
                                                                 (choc::buffer::FrameCount) blockSize + 256);

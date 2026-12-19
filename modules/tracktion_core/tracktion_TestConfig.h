@@ -30,6 +30,7 @@
 #define ENGINE_UNIT_TESTS_CLICKNODE                     1
 #define ENGINE_UNIT_TESTS_CLIPEFFECTS                   1
 #define ENGINE_UNIT_TESTS_CLIPBOARD                     1
+#define ENGINE_UNIT_TESTS_CLIP_BEAT_CONVERSIONS         1
 #define ENGINE_UNIT_TESTS_CLIP_DEFAULTS                 1
 #define ENGINE_UNIT_TESTS_CLIPSLOT                      1
 #define ENGINE_UNIT_TESTS_CLIPTRACK                     1
@@ -80,6 +81,7 @@
 #define ENGINE_UNIT_TESTS_LEVELMETERPLUGIN              1
 #define ENGINE_UNIT_TESTS_TEMPO_SEQUENCE                1
 #define ENGINE_UNIT_TESTS_QUANTISATION_TYPE             1
+#define ENGINE_UNIT_TESTS_MIDI_INPUT_DEVICE             1
 #define ENGINE_UNIT_TESTS_WAVE_INPUT_DEVICE             1
 #define ENGINE_UNIT_TESTS_WAVE_OUTPUT_DEVICE            1
 #define ENGINE_UNIT_TESTS_WAVENODE_CHANNEL_ROUTING      1
@@ -114,3 +116,10 @@
 #define ENGINE_BENCHMARKS_RACKS                         1
 #define ENGINE_BENCHMARKS_SELECTABLE                    1
 #define ENGINE_BENCHMARKS_PLUGINNODE                    1
+
+// Processes the RackMixBus Edits at a real-time cadence with the default thread
+// pool strategy and the candidates to replace it. This takes a couple of
+// minutes so is off unless you define it to 1 in your build
+#ifndef ENGINE_BENCHMARKS_RACKS_REALTIME
+ #define ENGINE_BENCHMARKS_RACKS_REALTIME               0
+#endif
