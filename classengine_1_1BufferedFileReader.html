@@ -93,10 +93,10 @@ Public Member Functions</h2></td></tr>
 <tr class="memitem:ab8bcc1ef161b2e1cfe4004dfe8c32ded" id="r_ab8bcc1ef161b2e1cfe4004dfe8c32ded"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ab8bcc1ef161b2e1cfe4004dfe8c32ded">~BufferedFileReader</a> () override</td></tr>
 <tr class="memdesc:ab8bcc1ef161b2e1cfe4004dfe8c32ded"><td class="mdescLeft">&#160;</td><td class="mdescRight">Destructor.  <br /></td></tr>
 <tr class="memitem:a737b20037af7d9af9afb519e2fdcf961" id="r_a737b20037af7d9af9afb519e2fdcf961"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a737b20037af7d9af9afb519e2fdcf961">setReadTimeout</a> (int timeoutMilliseconds) noexcept</td></tr>
-<tr class="memdesc:a737b20037af7d9af9afb519e2fdcf961"><td class="mdescLeft">&#160;</td><td class="mdescRight">Sets a number of milliseconds that the reader can block for in its <a class="el" href="#a244fad04c4cdf5980fd2950c5bce2608">readSamples()</a> method before giving up and returning silence.  <br /></td></tr>
+<tr class="memdesc:a737b20037af7d9af9afb519e2fdcf961"><td class="mdescLeft">&#160;</td><td class="mdescRight">Sets a number of milliseconds that the reader can block for in its <a class="el" href="#a01c10096c7ca73cd3900b6b67cdfa9ee">readSampleData()</a> method before giving up and returning silence.  <br /></td></tr>
 <tr class="memitem:ad05aaec78f550d062ccad18077a6eacd" id="r_ad05aaec78f550d062ccad18077a6eacd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ad05aaec78f550d062ccad18077a6eacd">isFullyBuffered</a> () const</td></tr>
 <tr class="memdesc:ad05aaec78f550d062ccad18077a6eacd"><td class="mdescLeft">&#160;</td><td class="mdescRight">Returns true if this has been initialised to buffer the whole file once that is complete, false otherwise.  <br /></td></tr>
-<tr class="memitem:a244fad04c4cdf5980fd2950c5bce2608" id="r_a244fad04c4cdf5980fd2950c5bce2608"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a244fad04c4cdf5980fd2950c5bce2608">readSamples</a> (int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</td></tr>
+<tr class="memitem:a01c10096c7ca73cd3900b6b67cdfa9ee" id="r_a01c10096c7ca73cd3900b6b67cdfa9ee"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a01c10096c7ca73cd3900b6b67cdfa9ee">readSampleData</a> (juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>An AudioFormatReader that uses a background thread to pre-read data from another reader.</p>
@@ -189,7 +189,7 @@ Public Member Functions</h2></td></tr>
 </table>
 </div><div class="memdoc">
 
-<p>Sets a number of milliseconds that the reader can block for in its <a class="el" href="#a244fad04c4cdf5980fd2950c5bce2608">readSamples()</a> method before giving up and returning silence. </p>
+<p>Sets a number of milliseconds that the reader can block for in its <a class="el" href="#a01c10096c7ca73cd3900b6b67cdfa9ee">readSampleData()</a> method before giving up and returning silence. </p>
 <p>A value of less that 0 means "wait forever". The default timeout is 0 which means don't wait at all. </p>
 
 </div>
@@ -213,8 +213,8 @@ Public Member Functions</h2></td></tr>
 
 </div>
 </div>
-<a id="a244fad04c4cdf5980fd2950c5bce2608" name="a244fad04c4cdf5980fd2950c5bce2608"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a244fad04c4cdf5980fd2950c5bce2608">&#9670;&#160;</a></span>readSamples()</h2>
+<a id="a01c10096c7ca73cd3900b6b67cdfa9ee" name="a01c10096c7ca73cd3900b6b67cdfa9ee"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a01c10096c7ca73cd3900b6b67cdfa9ee">&#9670;&#160;</a></span>readSampleData()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -223,29 +223,14 @@ Public Member Functions</h2></td></tr>
   <td class="mlabels-left">
       <table class="memname">
         <tr>
-          <td class="memname">bool engine::BufferedFileReader::readSamples </td>
+          <td class="memname">bool engine::BufferedFileReader::readSampleData </td>
           <td>(</td>
-          <td class="paramtype">int *const *</td>          <td class="paramname"><span class="paramname"><em>destSamples</em></span>, </td>
+          <td class="paramtype">juce::ChannelsSlice &amp;</td>          <td class="paramname"><span class="paramname"><em>destChannels</em></span>, </td>
         </tr>
         <tr>
           <td class="paramkey"></td>
           <td></td>
-          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>numDestChannels</em></span>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>startOffsetInDestBuffer</em></span>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">juce::int64</td>          <td class="paramname"><span class="paramname"><em>startSampleInFile</em></span>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>numSamples</em></span>&#160;)</td>
+          <td class="paramtype">juce::int64</td>          <td class="paramname"><span class="paramname"><em>startSampleInFile</em></span>&#160;)</td>
         </tr>
       </table>
   </td>

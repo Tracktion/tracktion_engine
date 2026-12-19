@@ -13756,10 +13756,10 @@
     </member>
     <member kind="function">
       <type>bool</type>
-      <name>readSamples</name>
+      <name>readSampleData</name>
       <anchorfile>classengine_1_1BufferedAudioReader.html</anchorfile>
-      <anchor>addf5340dc1702ec35359eac83394b982</anchor>
-      <arglist>(int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</arglist>
+      <anchor>ac05ca74df94645636f423c79d6f18da4</anchor>
+      <arglist>(juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</arglist>
     </member>
     <member kind="function">
       <type>int</type>
@@ -13802,10 +13802,10 @@
     </member>
     <member kind="function">
       <type>bool</type>
-      <name>readSamples</name>
+      <name>readSampleData</name>
       <anchorfile>classengine_1_1BufferedFileReader.html</anchorfile>
-      <anchor>a244fad04c4cdf5980fd2950c5bce2608</anchor>
-      <arglist>(int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</arglist>
+      <anchor>a01c10096c7ca73cd3900b6b67cdfa9ee</anchor>
+      <arglist>(juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</arglist>
     </member>
   </compound>
   <compound kind="class">
@@ -13828,10 +13828,10 @@
     </member>
     <member kind="function">
       <type>bool</type>
-      <name>readSamples</name>
+      <name>readSampleData</name>
       <anchorfile>classengine_1_1BufferedFileReaderWrapper.html</anchorfile>
-      <anchor>a636bdf7d6f7ef2561c7ecc6fa1b7efb6</anchor>
-      <arglist>(int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</arglist>
+      <anchor>a1701a4859f10e988d965cbe46ca2bcdf</anchor>
+      <arglist>(juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</arglist>
     </member>
   </compound>
   <compound kind="class">
@@ -13854,10 +13854,10 @@
     </member>
     <member kind="function">
       <type>bool</type>
-      <name>readSamples</name>
+      <name>readSampleData</name>
       <anchorfile>classengine_1_1BufferingAudioReaderWrapper.html</anchorfile>
-      <anchor>a46eb292a6ccee16bd0c181a585f45f02</anchor>
-      <arglist>(int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</arglist>
+      <anchor>aa37d5915a7e6cb158f21fcc15bd8be6a</anchor>
+      <arglist>(juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</arglist>
     </member>
   </compound>
   <compound kind="struct">
@@ -45039,10 +45039,10 @@
     </member>
     <member kind="function">
       <type>bool</type>
-      <name>readSamples</name>
+      <name>readSampleData</name>
       <anchorfile>structengine_1_1MemoryMappedFileReader.html</anchorfile>
-      <anchor>a8601c97d8c1b7b3199cfa04e25ea3a41</anchor>
-      <arglist>(int *const *destSamples, int numDestChannels, int startOffsetInDestBuffer, juce::int64 startSampleInFile, int numSamples) override</arglist>
+      <anchor>aea7c16ce486673f2f6e77fa652bdcbe2</anchor>
+      <arglist>(juce::ChannelsSlice &amp;destChannels, juce::int64 startSampleInFile) override</arglist>
     </member>
   </compound>
   <compound kind="class">
