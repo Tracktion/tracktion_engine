@@ -78,8 +78,9 @@ Benchmarks are really for our own internal use but might be of interest to some 
 https://tracktion.github.io/tracktion_engine/benchmarks.html
 
 ## Contributing
-Tracktion Engine is provided in JUCE module format, for bug reports and features requests, please visit the [JUCE Forum and post using the Tracktion Engine category](https://forum.juce.com/c/tracktion-engine) -
-the Tracktion Engine developers are active there and will read every post and respond accordingly.
+Please report bugs and request features using [GitHub Issues](https://github.com/Tracktion/tracktion_engine/issues/new/choose).
+For questions and general discussion, please use [GitHub Discussions](https://github.com/Tracktion/tracktion_engine/discussions).
+The Tracktion Engine developers read every issue and discussion and will respond accordingly.
 We don't accept third party GitHub pull requests directly due to copyright restrictions
 but if you would like to contribute any changes please contact us.
 
