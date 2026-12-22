@@ -1163,7 +1163,13 @@ public:
     */
     bool setPlacement (TimeRange newClipPosition, TimeDuration newOffset)
     {
-        const bool sourceMappingChanged = (clipPosition.getStart() - offset) != (newClipPosition.getStart() - newOffset);
+        // Trimming the start changes the start and offset by the same amount, but rounding errors mean
+        // their difference can change slightly. This is well above those errors for any Edit time
+        // but still less than a fifth of a sample at 192KHz, so doesn't miss a real change
+        constexpr double tolerance = 1.0e-6;
+        const bool sourceMappingChanged = ! almostEqual ((clipPosition.getStart() - offset).inSeconds(),
+                                                         (newClipPosition.getStart() - newOffset).inSeconds(),
+                                                         tolerance);
         clipPosition = newClipPosition;
         offset = newOffset;
         return sourceMappingChanged;
@@ -2325,6 +2331,7 @@ void WaveNodeRealTime::replaceStateIfPossible (WaveNodeRealTime& other)
 
     // This will be used to fade out the last block if the state hash is different
     channelState = other.channelState;
+    lastReferenceSampleEnd = other.lastReferenceSampleEnd;
 
     if (other.stateHash != stateHash)
         return;
@@ -2433,14 +2440,36 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
     const bool sourceMappingChanged = editReader->isTimeBased()
                                         && editReader->setPlacement (editPositionTime, offsetTime);
 
+    // Changing the placement can also start or interrupt the clip without the playhead or source jumping
+    const bool playheadIsContiguous = getPlayHeadState().isContiguousWithPreviousBlock();
+    const bool wasPlaying = *lastReferenceSampleEnd == pc.referenceSampleRange.getStart();
+    *lastReferenceSampleEnd = pc.referenceSampleRange.getEnd();
+    bool startedPartWayThrough = false, wasInterrupted = false;
+
+    if (editReader->isTimeBased())
+    {
+        // If the clip wasn't playing, its last sample is an old one and there was silence before this
+        if (! wasPlaying)
+            std::fill (channelState->begin(), channelState->end(), 0.0f);
+
+        startedPartWayThrough = ! wasPlaying && playheadIsContiguous && ! sectionContainsStartOfClip && ! isOfflineRender;
+
+        // If the start is now later in this section, there's silence up to it
+        const bool startMovedAhead = playheadIsContiguous && sectionContainsStartOfClip
+                                        && editPositionTime.getStart() > sectionEditTime.getStart();
+        wasInterrupted = wasPlaying && (sourceMappingChanged || startMovedAhead);
+    }
+
     // Read through the audio stack
-    const auto isContiguous = getPlayHeadState().isContiguousWithPreviousBlock() && ! sourceMappingChanged;
-    uint32_t lastSampleFadeLength = (isFirstBlock && ! sectionContainsStartOfClip) ? std::min (numFrames, 10u) : 0;
+    const auto isContiguous = playheadIsContiguous && ! sourceMappingChanged;
+    uint32_t lastSampleFadeLength = ((isFirstBlock || startedPartWayThrough) && ! sectionContainsStartOfClip) ? std::min (numFrames, 10u) : 0;
     isFirstBlock = false;
 
     if (editReader->read (sectionEditBeats, sectionEditTime, pc.buffers.audio, isContiguous, getPlaybackSpeedRatio()))
     {
-        if (! isContiguous && (! getPlayHeadState().isFirstBlockOfLoop()) && (! sectionContainsStartOfClip))
+        const bool playheadJumped = ! isContiguous && (! getPlayHeadState().isFirstBlockOfLoop()) && (! sectionContainsStartOfClip);
+
+        if (playheadJumped || wasInterrupted)
             lastSampleFadeLength = std::min (numFrames, 40u);
     }
     else
